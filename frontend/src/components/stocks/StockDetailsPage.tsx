@@ -269,9 +269,9 @@ function StockDesk({ symbol, token }: { symbol: string; token: string }) {
   const fundamentals = useQuery({
     queryKey: ["stock-fundamentals", canonical],
     queryFn: ({ signal }) =>
-      bounded<Fundamentals>(
+      publicFetch<Fundamentals>(
         `/market/quotes/${encodeURIComponent(canonical!)}/fundamentals`,
-        signal,
+        AbortSignal.any([signal, AbortSignal.timeout(18000)]),
       ),
     enabled: !!canonical,
     staleTime: 300000,

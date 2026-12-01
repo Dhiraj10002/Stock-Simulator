@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"sort"
@@ -43,13 +45,13 @@ type Service struct {
 // Only official vendor origins are allowed. No user-controlled URL or API key is
 // placed in a URL, response, log or client-side bundle.
 func New(key, plan string, client *redis.Client, knownEquity func(context.Context, string) bool) *Service {
-	hosts := map[string]string{"free": "stock", "developer": "dev", "analyst": "analyst", "pro": "pro"}
+	hosts := map[string]string{"free": "stock", "hobby": "stock", "developer": "dev", "analyst": "analyst", "growth analyst": "analyst", "growth-analyst": "analyst", "growth_analyst": "analyst", "pro": "pro"}
 	host := hosts[strings.ToLower(strings.TrimSpace(plan))]
 	if host == "" {
 		host = "stock"
 	}
 	return &Service{key: strings.TrimSpace(key), endpoint: "https://" + host + ".indianapi.in/stock", prefix: "market:fundamentals:indianapi:", cache: client,
-		client: &http.Client{Timeout: 6 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, knownEquity: knownEquity}
+		client: &http.Client{Timeout: 12 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, knownEquity: knownEquity}
 }
 
 func unavailable(symbol, status, message string) Snapshot {
@@ -57,7 +59,7 @@ func unavailable(symbol, status, message string) Snapshot {
 }
 
 func (s *Service) Get(ctx context.Context, symbol string) Snapshot {
-	ctx, cancel := context.WithTimeout(ctx, 7*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	symbol = strings.TrimSuffix(strings.ToUpper(strings.TrimSpace(symbol)), "-EQ")
 	if len(symbol) == 0 || len(symbol) > 40 || s.knownEquity == nil || !s.knownEquity(ctx, symbol) {
@@ -96,7 +98,7 @@ func (s *Service) Get(ctx context.Context, symbol string) Snapshot {
 	if err != nil || allowed != 1 {
 		return unavailable(symbol, "RATE_LIMITED", "Fundamentals refresh budget reached. Cached company data remains available.")
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.endpoint+"?name="+url.QueryEscape(symbol), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.endpoint+"?symbol="+url.QueryEscape(symbol), nil)
 	if err != nil {
 		return unavailable(symbol, "UNAVAILABLE", "Fundamentals request unavailable.")
 	}
@@ -105,17 +107,31 @@ func (s *Service) Get(ctx context.Context, symbol string) Snapshot {
 	result := unavailable(symbol, "UNAVAILABLE", "Company fundamentals provider is unavailable.")
 	ttl := 5 * time.Minute
 	resp, err := s.client.Do(req)
-	if err == nil {
+	if err != nil {
+		var netErr net.Error
+		if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()) {
+			result.Message = "Company fundamentals provider timed out."
+		} else {
+			result.Message = "Company fundamentals provider connection failed."
+		}
+		slog.Warn("company fundamentals request failed", "symbol", symbol, "reason", result.Message)
+	} else {
 		defer resp.Body.Close()
-		if resp.StatusCode == http.StatusOK {
+		if resp.StatusCode != http.StatusOK {
+			result = providerHTTPFailure(symbol, resp.StatusCode)
+			slog.Warn("company fundamentals HTTP failure", "symbol", symbol, "status", resp.StatusCode)
+		} else {
 			raw, readErr := io.ReadAll(io.LimitReader(resp.Body, (2<<20)+1))
-			if readErr == nil && len(raw) <= 2<<20 {
-				if parsed, parseErr := normalize(raw, symbol); parseErr == nil {
-					result = parsed
-					ttl = 12 * time.Hour
-				} else {
-					result.Message = "Provider company identity or metric format could not be verified."
-				}
+			if readErr != nil || len(raw) > 2<<20 {
+				result.Message = "Company fundamentals provider response could not be read."
+			} else if parsed, parseErr := normalize(raw, symbol); parseErr == nil {
+				result = parsed
+				ttl = 12 * time.Hour
+			} else {
+				result.Message = "Provider company identity or metric format could not be verified."
+			}
+			if result.Status != "AVAILABLE" {
+				slog.Warn("company fundamentals response rejected", "symbol", symbol, "reason", result.Message)
 			}
 		}
 	}
@@ -123,6 +139,18 @@ func (s *Service) Get(ctx context.Context, symbol string) Snapshot {
 		_ = s.cache.Set(ctx, cacheKey, raw, ttl).Err()
 	}
 	return result
+}
+
+// Do not expose vendor response bodies or credentials to clients or logs.
+func providerHTTPFailure(symbol string, status int) Snapshot {
+	switch status {
+	case http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound:
+		return unavailable(symbol, "UNAVAILABLE", "Company fundamentals provider access failed. Check the API key, subscription and plan host.")
+	case http.StatusTooManyRequests:
+		return unavailable(symbol, "RATE_LIMITED", "Company fundamentals provider rate limit or quota reached.")
+	default:
+		return unavailable(symbol, "UNAVAILABLE", "Company fundamentals provider returned an unexpected HTTP status.")
+	}
 }
 
 type keyMetricItem struct {
@@ -249,14 +277,14 @@ func normalize(raw []byte, symbol string) (Snapshot, error) {
 	if json.Unmarshal(raw, &payload) != nil {
 		return Snapshot{}, errors.New("malformed response")
 	}
-	identity := payload.Ticker
+	// The vendor tickerId can be its internal identifier rather than an NSE
+	// exchange symbol. Prefer the explicit NSE code when provided; never
+	// substitute a BSE-only code for an NSE identity.
+	identity := strings.TrimSpace(payload.CompanyProfile.ExchangeCodeNse)
 	if identity == "" {
-		identity = payload.CompanyProfile.ExchangeCodeNse
+		identity = strings.TrimSpace(payload.Ticker)
 	}
-	if identity == "" {
-		identity = payload.CompanyProfile.ExchangeCodeBse
-	}
-	if !strings.EqualFold(strings.TrimSuffix(identity, "-EQ"), symbol) {
+	if !strings.EqualFold(strings.TrimSuffix(strings.ToUpper(identity), "-EQ"), symbol) {
 		return Snapshot{}, errors.New("identity unverified")
 	}
 	curated := extractCuratedMetrics(raw)

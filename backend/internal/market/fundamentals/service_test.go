@@ -130,7 +130,10 @@ func TestFundamentalsRedisCacheBudgetAndProviderErrors(t *testing.T) {
 		if req.Header.Get("X-API-Key") != "fixture-secret" || strings.Contains(req.URL.String(), "fixture-secret") {
 			t.Error("API key transport is wrong")
 		}
-		symbol := req.URL.Query().Get("name")
+		symbol := req.URL.Query().Get("symbol")
+		if symbol == "" || req.URL.Query().Has("name") {
+			t.Error("expected exact symbol lookup")
+		}
 		if symbol == "BROKEN" {
 			w.WriteHeader(500)
 			_, _ = w.Write([]byte("fixture-secret vendor error"))
@@ -161,5 +164,39 @@ func TestFundamentalsRedisCacheBudgetAndProviderErrors(t *testing.T) {
 	limited := s.Get(t.Context(), "RELIANCE")
 	if limited.Status != "RATE_LIMITED" || calls.Load() != 2 {
 		t.Fatal("daily budget bypassed")
+	}
+}
+
+func TestFundamentalsNSEIdentityTakesPrecedenceOverVendorID(t *testing.T) {
+	raw := []byte(`{"tickerId":"S0009999","companyProfile":{"exchangeCodeNse":"DELHIVERY","exchangeCodeBse":"543529"},"keyMetrics":{"P/E (TTM)":25.6}}`)
+	got, err := normalize(raw, "DELHIVERY")
+	if err != nil || got.Status != "AVAILABLE" || got.Symbol != "DELHIVERY" || len(got.Metrics) != 1 {
+		t.Fatalf("valid NSE identity rejected: %+v %v", got, err)
+	}
+	for _, raw := range []string{
+		`{"tickerId":"DELHIVERY","companyProfile":{"exchangeCodeNse":"TCS"},"keyMetrics":{"PE":1}}`,
+		`{"companyProfile":{"exchangeCodeBse":"DELHIVERY"},"keyMetrics":{"PE":1}}`,
+		`{"tickerId":"S0009999","keyMetrics":{"PE":1}}`,
+		`{"error":"Stock not found"}`,
+	} {
+		if _, err := normalize([]byte(raw), "DELHIVERY"); err == nil {
+			t.Fatalf("unverified company accepted: %s", raw)
+		}
+	}
+}
+
+func TestFundamentalsProviderHTTPFailure(t *testing.T) {
+	for _, code := range []int{400, 401, 403, 404, 429, 500, 503} {
+		got := providerHTTPFailure("DELHIVERY", code)
+		want := "UNAVAILABLE"
+		if code == 429 {
+			want = "RATE_LIMITED"
+		}
+		if got.Status != want || len(got.Metrics) != 0 || got.Message == "" {
+			t.Fatalf("HTTP %d: %+v", code, got)
+		}
+	}
+	if New("key", "Growth Analyst", nil, nil).endpoint != "https://analyst.indianapi.in/stock" {
+		t.Fatal("growth analyst plan host mismatch")
 	}
 }
