@@ -56,6 +56,9 @@ func (s *AuthService) Refresh(refreshToken string, retryKeys ...string) (*dto.Lo
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("uuid = ?", user).First(&owner).Error; err != nil {
 			return err
 		}
+		if claims.AuthVersion != owner.AuthVersion {
+			return errors.New("invalid refresh token")
+		}
 		var session model.RefreshSession
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("user_uuid = ? AND token_hash = ?", user, hash).First(&session).Error; err != nil {
 			return err
@@ -84,11 +87,11 @@ func (s *AuthService) Refresh(refreshToken string, retryKeys ...string) (*dto.Lo
 			rejected = true
 			return tx.Model(&model.RefreshSession{}).Where("user_uuid = ? AND revoked_at IS NULL", user).Update("revoked_at", now).Error
 		}
-		result.AccessToken, err = token.GenerateAccessToken(s.cfg.JWTSecret, claims.UserID)
+		result.AccessToken, err = token.GenerateAccessToken(s.cfg.JWTSecret, claims.UserID, owner.AuthVersion)
 		if err != nil {
 			return err
 		}
-		result.RefreshToken, err = token.GenerateRefreshToken(s.cfg.JWTSecret, claims.UserID)
+		result.RefreshToken, err = token.GenerateRefreshToken(s.cfg.JWTSecret, claims.UserID, owner.AuthVersion)
 		if err != nil {
 			return err
 		}

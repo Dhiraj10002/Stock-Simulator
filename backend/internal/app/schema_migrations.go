@@ -12,14 +12,14 @@ import (
 )
 
 // Append a migration when models/indexes change; never edit an applied version.
-const currentSchemaVersion int64 = 2026100701
+const currentSchemaVersion int64 = 2026120102
 
 type schemaMigration struct {
 	version int64
 	apply   func(*gorm.DB) error
 }
 
-var schemaMigrations = []schemaMigration{{2026100601, adoptBaselineSchema}, {2026100701, addOrderIntents}}
+var schemaMigrations = []schemaMigration{{2026100601, adoptBaselineSchema}, {2026100701, addOrderIntents}, {2026120101, addEmailVerification}, {2026120102, addAuthVersion}}
 
 type migrationReport struct {
 	Version int64
@@ -224,4 +224,27 @@ func addOrderIntents(tx *gorm.DB) error {
 	return tx.Exec(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS intent_key varchar(128);
  ALTER TABLE orders ADD COLUMN IF NOT EXISTS intent_hash varchar(64);
  CREATE UNIQUE INDEX IF NOT EXISTS idx_order_intent_key ON orders(user_uuid, intent_key);`).Error
+}
+
+// Existing users retain their original credentials and are not implicitly email verified.
+func addEmailVerification(tx *gorm.DB) error {
+	var present bool
+	if err := tx.Raw("SELECT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('users') AND attname = 'email_verified_at' AND NOT attisdropped)").Scan(&present).Error; err != nil {
+		return err
+	}
+	if present {
+		return nil
+	}
+	return tx.Exec("ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified_at timestamptz").Error
+}
+
+func addAuthVersion(tx *gorm.DB) error {
+	var present bool
+	if err := tx.Raw("SELECT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('users') AND attname = 'auth_version' AND NOT attisdropped)").Scan(&present).Error; err != nil {
+		return err
+	}
+	if present {
+		return nil
+	}
+	return tx.Exec("ALTER TABLE users ADD COLUMN IF NOT EXISTS auth_version bigint NOT NULL DEFAULT 0").Error
 }

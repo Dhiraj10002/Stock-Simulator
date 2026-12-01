@@ -174,6 +174,10 @@ def main():
 
             # Read the first authenticated SSE frame through real HTTPS/Caddy.
             # All credentials below are ephemeral fixtures in this disposable stack.
+            # The version check requires an actual disposable account. Insert
+            # an ephemeral identity without consuming the rate-limit fixture.
+            compose("exec", "-T", "postgres", "psql", "-U", "smoke", "-d", "smoke", "-v", "ON_ERROR_STOP=1",
+                    "-c", "INSERT INTO users (uuid, name, email, password) VALUES ('00000000-0000-0000-0000-000000000001', 'Smoke fixture', 'fixture@smoke.test', 'unused')")
             def jwt_part(value):
                 return base64.urlsafe_b64encode(json.dumps(value, separators=(",", ":")).encode()).rstrip(b"=")
             head = jwt_part({"alg": "HS256", "typ": "JWT"})

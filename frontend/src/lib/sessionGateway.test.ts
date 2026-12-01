@@ -65,3 +65,28 @@ test("private account stream forwards authenticated chunks without caching or br
   assert.equal((await GET(req, ctx("account/events"))).status, 502);
  } finally { globalThis.fetch = original; }
 });
+
+test("OTP endpoints are public POST only and retain same-origin checks", async () => {
+ const original = globalThis.fetch;
+ const old = process.env.BACKEND_API_URL;
+ process.env.BACKEND_API_URL = "http://localhost:8080/api/v1";
+ try {
+  globalThis.fetch = async (_url, init) => {
+   assert.equal(new Headers(init?.headers).get("Authorization"), null);
+   return Response.json({ success: true, data: { challenge_id: "test" } }, { status: 202 });
+  };
+  for (const path of ["auth/verify-email", "auth/resend-otp", "auth/forgot-password", "auth/verify-reset-otp", "auth/reset-password", "auth/enroll-email", "auth/verify-enrollment"]) {
+   const result = await POST(request(path), ctx(path));
+   assert.equal(result.status, 202);
+   assert.match(result.headers.get("cache-control")!, /no-store/);
+   assert.equal(result.headers.get("set-cookie"), null);
+   assert.equal((await GET(new NextRequest(origin + "/api/backend/" + path), ctx(path))).status, 405);
+   const crossSite = new NextRequest(origin + "/api/backend/" + path, { method: "POST", headers: { Origin: "https://evil.example", "X-Requested-With": "stocksim" }, body: "{}" });
+   assert.equal((await POST(crossSite, ctx(path))).status, 403);
+  }
+ } finally {
+  globalThis.fetch = original;
+  if (old === undefined) delete process.env.BACKEND_API_URL;
+  else process.env.BACKEND_API_URL = old;
+ }
+});

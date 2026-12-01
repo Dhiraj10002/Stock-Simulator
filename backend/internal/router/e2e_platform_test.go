@@ -3,6 +3,7 @@ package router
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	marketService "github.com/Dhiraj10002/Stock-Simulator/backend/internal/market/service"
 	orderHandler "github.com/Dhiraj10002/Stock-Simulator/backend/internal/order/handler"
 	"net/http"
@@ -34,7 +35,18 @@ func TestE2E_FullPlatformSuite(t *testing.T) {
 	}
 	orders := orderHandler.New(market, cfg)
 	orders.Service().SetNowFunc(func() time.Time { return time.Date(2026, 9, 16, 5, 0, 0, 0, time.UTC) })
-	appRouter := Setup(ctx, cfg, WithOrderHandler(orders))
+	// This deliberately DB-free suite uses a single synthetic identity.
+	// Production Setup always uses CheckAccountVersion; integration tests
+	// cover the real PostgreSQL-backed authorization check.
+	testUserID := uuid.NewString()
+	appRouter := Setup(ctx, cfg, WithOrderHandler(orders), func(o *setupOptions) {
+		o.accountVersionCheck = func(_ context.Context, claims *token.Claims) error {
+			if claims.UserID != testUserID || claims.AuthVersion != 0 {
+				return errors.New("unexpected test account")
+			}
+			return nil
+		}
+	})
 
 	// 1. Health Check
 	t.Run("1. GET /api/v1/health returns 200 with X-Request-ID", func(t *testing.T) {
@@ -77,7 +89,6 @@ func TestE2E_FullPlatformSuite(t *testing.T) {
 	})
 
 	// 3. User Session Token Generation
-	testUserID := uuid.NewString()
 	userToken, err := token.GenerateAccessToken(jwtSecret, testUserID)
 	if err != nil {
 		t.Fatalf("failed to generate test access token: %v", err)

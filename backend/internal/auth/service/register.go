@@ -9,6 +9,9 @@ import (
 )
 
 func (s *AuthService) Register(req dto.RegisterRequest) error {
+	if err := validateNewPassword(req.Password); err != nil {
+		return err
+	}
 
 	// Check if email already exists
 	_, err := s.repo.FindByEmail(req.Email)

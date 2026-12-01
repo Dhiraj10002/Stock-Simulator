@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/Dhiraj10002/Stock-Simulator/backend/internal/auth/dto"
+	"github.com/Dhiraj10002/Stock-Simulator/backend/internal/auth/otp"
 	"github.com/Dhiraj10002/Stock-Simulator/backend/internal/auth/repository"
 	"github.com/Dhiraj10002/Stock-Simulator/backend/internal/auth/token"
 	"github.com/Dhiraj10002/Stock-Simulator/backend/internal/config"
@@ -14,6 +15,7 @@ import (
 type AuthService struct {
 	repo *repository.AuthRepository
 	cfg  *config.Config
+	otp  *otp.Service
 }
 
 func New(cfg *config.Config) *AuthService {

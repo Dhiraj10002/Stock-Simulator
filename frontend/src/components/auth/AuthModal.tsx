@@ -2,6 +2,7 @@
 import { BrandMark } from "@/components/brand/BrandLogo";
 import { sessionFetch } from "@/lib/api";
 import { trackSignup } from "@/lib/growth-analytics";
+import { passwordStrength } from "@/lib/passwordStrength";
 
 import React, { useState, useEffect, useRef } from "react";
 import {
@@ -47,6 +48,13 @@ export default function AuthModal({
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [recovery, setRecovery] = useState<"" | "email" | "code" | "password" | "enroll" | "enroll-code">("");
+  const [resetToken, setResetToken] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [challengeID, setChallengeID] = useState("");
+  const [code, setCode] = useState("");
+  const [resendAt, setResendAt] = useState(0);
+  const [clock, setClock] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const { addToast } = useToast();
 
@@ -57,8 +65,20 @@ export default function AuthModal({
     queueMicrotask(() => {
       setMode(initialMode);
       setError(null);
+      setRecovery("");
+      setResetToken("");
+      setConfirmPassword("");
+      setChallengeID("");
+      setCode("");
+      setPassword("");
     });
   }, [initialMode, isOpen]);
+
+  useEffect(() => {
+    if (!isOpen || !challengeID) return;
+    const timer = setInterval(() => setClock(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [isOpen, challengeID]);
 
   // Moving 3D balls background canvas for modal backdrop
   useEffect(() => {
@@ -169,43 +189,153 @@ export default function AuthModal({
   if (!isOpen) return null;
   const apiUrl = "";
 
+  const sendSignup = async (resend = false) => {
+    const res = await sessionFetch(resend ? "/auth/resend-otp" : "/auth/register", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name, email: email.trim().toLowerCase(), password }),
+    });
+    const body = await res.json();
+    if (!res.ok || !body.success) throw new Error(body.message || "Registration failed");
+    if (body.data?.verification_required) {
+      if (typeof body.data.challenge_id !== "string") throw new Error("Invalid verification response");
+      setChallengeID(body.data.challenge_id);
+      setEmail(body.data.email);
+      setCode("");
+      const now = Date.now();
+      setClock(now);
+      setResendAt(now + 60000);
+      return true;
+    }
+    if (resend) throw new Error("Verification is unavailable");
+    return false;
+  };
+
+  const requestReset = async () => {
+    const res = await sessionFetch("/auth/forgot-password", {
+      method: "POST", body: JSON.stringify({ email: email.trim().toLowerCase() }),
+    });
+    const body = await res.json();
+    if (!res.ok || !body.success || typeof body.data?.challenge_id !== "string") throw new Error(body.message || "Recovery unavailable");
+    setChallengeID(body.data.challenge_id);
+    setCode("");
+    setRecovery("code");
+    const now = Date.now();
+    setClock(now);
+    setResendAt(now + 60000);
+  };
+
+  const requestEnrollment = async () => {
+    const res = await sessionFetch("/auth/enroll-email", { method: "POST", body: JSON.stringify({ email, password }) });
+    const body = await res.json();
+    if (!res.ok || !body.success || typeof body.data?.challenge_id !== "string") throw new Error(body.message || "Verification unavailable");
+    setChallengeID(body.data.challenge_id);
+    setCode("");
+    setRecovery("enroll-code");
+    const now = Date.now();
+    setClock(now);
+    setResendAt(now + 60000);
+  };
+
+  const resetFlow = () => {
+    setRecovery("");
+    setResetToken("");
+    setConfirmPassword("");
+    setChallengeID("");
+    setCode("");
+    setPassword("");
+    setError(null);
+  };
+
+  const resend = async () => {
+    if (loading || Date.now() < resendAt) return;
+    setLoading(true);
+    setError(null);
+    try {
+      if (recovery === "code") await requestReset();
+      else if (recovery === "enroll-code") await requestEnrollment();
+      else await sendSignup(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to resend code");
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
     setError(null);
 
     try {
+      if (recovery === "enroll") {
+        await requestEnrollment();
+        return;
+      }
+      if (recovery === "enroll-code") {
+        const res = await sessionFetch("/auth/verify-enrollment", { method: "POST",
+          body: JSON.stringify({ email, challenge_id: challengeID, code }) });
+        const body = await res.json();
+        if (!res.ok || !body.success) throw new Error(body.message || "Verification failed");
+        resetFlow();
+        setMode("login");
+        addToast("Email verified", "You can now recover your account by email. Sign in to continue.", "success");
+        return;
+      }
+      if (recovery === "email") {
+        await requestReset();
+        return;
+      }
+      if (recovery === "code") {
+        const res = await sessionFetch("/auth/verify-reset-otp", { method: "POST",
+          body: JSON.stringify({ email: email.trim().toLowerCase(), challenge_id: challengeID, code }) });
+        const body = await res.json();
+        if (!res.ok || !body.success || typeof body.data?.reset_token !== "string") throw new Error(body.message || "Verification failed");
+        setResetToken(body.data.reset_token);
+        setChallengeID("");
+        setCode("");
+        setPassword("");
+        setRecovery("password");
+        return;
+      }
+      if (recovery === "password") {
+        if (Array.from(password).length < 8 || Array.from(password).length > 32 || new TextEncoder().encode(password).length > 72) throw new Error("Use 8–32 characters, at most 72 UTF-8 bytes");
+        if (password !== confirmPassword) throw new Error("Passwords do not match");
+        const res = await sessionFetch("/auth/reset-password", { method: "POST",
+          body: JSON.stringify({ reset_token: resetToken, password }) });
+        const body = await res.json();
+        if (!res.ok || !body.success) throw new Error(body.message || "Password reset failed");
+        resetFlow();
+        setMode("login");
+        addToast("Password reset", "Sign in with your new password.", "success");
+        return;
+      }
       if (mode === "register") {
-        if (password.length < 8) {
+        if (Array.from(password).length < 8) {
           throw new Error("Password must be at least 8 characters");
         }
-        const regRes = await sessionFetch(`${apiUrl}/auth/register`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ name: name || "Trader", email, password }),
-        });
-        const regBody = await regRes.json();
-        if (!regRes.ok || !regBody.success) {
-          let errorMsg = regBody.message || "Registration failed";
-          if (typeof regBody.errors === "string") {
-            if (regBody.errors.includes("Password") && regBody.errors.includes("min")) {
-              errorMsg = "Password must be at least 8 characters";
-            } else if (regBody.errors.includes("Email")) {
-              errorMsg = "Please enter a valid email address";
-            } else {
-              errorMsg = regBody.errors;
-            }
-          }
-          throw new Error(errorMsg);
+        if (challengeID) {
+          const res = await sessionFetch("/auth/verify-email", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ email, challenge_id: challengeID, code }),
+          });
+          const body = await res.json();
+          if (!res.ok || !body.success) throw new Error(body.message || "Verification failed");
+          setChallengeID("");
+          setCode("");
+          setMode("login");
+        } else if (await sendSignup()) {
+          return;
         }
-        // Count successful account creation even if the subsequent login fails.
+        // Count signup only after account creation.
         trackSignup();
       }
 
       const loginRes = await sessionFetch(`${apiUrl}/auth/login`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify({ email: mode === "register" ? email.trim().toLowerCase() : email, password }),
       });
       const loginBody = await loginRes.json();
       if (!loginRes.ok || !loginBody.success) {
@@ -370,9 +500,10 @@ export default function AuthModal({
           <div className="flex p-1 bg-black/40 rounded-xl border border-white/[0.08] mb-5">
             <button
               type="button"
+              disabled={loading}
               onClick={() => {
                 setMode("login");
-                setError(null);
+                resetFlow();
               }}
               className={`flex-1 py-2 text-xs font-semibold rounded-lg transition-all duration-200 cursor-pointer ${
                 mode === "login"
@@ -384,9 +515,10 @@ export default function AuthModal({
             </button>
             <button
               type="button"
+              disabled={loading}
               onClick={() => {
                 setMode("register");
-                setError(null);
+                resetFlow();
               }}
               className={`flex-1 py-2 text-xs font-semibold rounded-lg transition-all duration-200 cursor-pointer ${
                 mode === "register"
@@ -408,6 +540,36 @@ export default function AuthModal({
 
           {/* Main Form */}
           <form onSubmit={handleSubmit} className="space-y-3.5">
+            {recovery === "email" ? (
+              <div className="space-y-3">
+                <p className="text-sm font-semibold text-white">Forgot password?</p>
+                <p className="text-xs text-slate-400">If your account has a verified email, we will send a code.</p>
+                <label htmlFor="recovery-email" className="text-xs text-slate-300">Email address</label>
+                <input id="recovery-email" type="email" autoComplete="email" required value={email} onChange={e => setEmail(e.target.value)} className="w-full rounded-xl border border-white/10 bg-white/5 p-3 text-white" />
+                <button type="button" disabled={loading} onClick={resetFlow} className="text-xs text-cyan-300">Back to login</button>
+              </div>
+            ) : recovery === "password" ? (
+              <div className="space-y-3">
+                <p className="text-sm font-semibold text-white">Create a new password</p>
+                <label htmlFor="reset-password" className="text-xs text-slate-300">New password</label>
+                <input id="reset-password" type={showPassword ? "text" : "password"} autoComplete="new-password" required minLength={8} value={password} onChange={e => setPassword(e.target.value)} className="w-full rounded-xl border border-white/10 bg-white/5 p-3 text-white" />
+                <PasswordMeter password={password} />
+                <label htmlFor="confirm-reset" className="text-xs text-slate-300">Confirm new password</label>
+                <input id="confirm-reset" type={showPassword ? "text" : "password"} autoComplete="new-password" required value={confirmPassword} onChange={e => setConfirmPassword(e.target.value)} className="w-full rounded-xl border border-white/10 bg-white/5 p-3 text-white" />
+                <button type="button" onClick={() => setShowPassword(!showPassword)} className="text-xs text-cyan-300">{showPassword ? "Hide passwords" : "Show passwords"}</button>
+                <button type="button" disabled={loading} onClick={resetFlow} className="ml-4 text-xs text-slate-300">Back to login</button>
+              </div>
+            ) : challengeID ? (
+              <div className="space-y-3">
+                <p className="text-sm font-semibold text-white">{recovery === "code" ? "Verify reset code" : "Verify your email"}</p>
+                <p className="text-xs text-slate-400">{recovery === "code" ? "If eligible, a code was sent to " : "Enter the six-digit code sent to "}{email}. It expires after five minutes.</p>
+                <label htmlFor="signup-otp" className="text-xs text-slate-300">Verification code</label>
+                <input id="signup-otp" value={code} onChange={e => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))} required pattern="[0-9]{6}" inputMode="numeric" autoComplete="one-time-code" className="w-full rounded-xl border border-white/10 bg-white/5 p-3 text-center text-lg tracking-widest text-white" />
+                <button type="button" disabled={loading || clock < resendAt} onClick={resend} className="text-xs text-cyan-300 disabled:opacity-50">{clock < resendAt ? `Resend in ${Math.ceil((resendAt - clock) / 1000)}s` : "Resend OTP"}</button>
+                <button type="button" disabled={loading} onClick={() => { setChallengeID(""); setCode(""); setError(null); if (recovery === "code") setRecovery("email"); else if (recovery === "enroll-code") setRecovery("enroll"); }} className="ml-4 text-xs text-slate-300">Change details</button>
+              </div>
+            ) : <>
+            {recovery === "enroll" && <p className="text-xs text-slate-300">Verify your existing account using your current email and password. This does not create a new account.</p>}
             {mode === "register" && (
               <div>
                 <label className="block text-[11px] font-mono uppercase tracking-wider text-slate-300 mb-1.5 font-medium">
@@ -475,13 +637,13 @@ export default function AuthModal({
                 </button>
               </div>
               {mode === "register" && (
-                <p className="mt-1 text-[10px] text-slate-400 font-mono">
-                  Must be at least 8 characters
-                </p>
+                <PasswordMeter password={password} />
               )}
             </div>
 
 
+            {mode === "login" && (recovery === "enroll" ? <button type="button" disabled={loading} onClick={resetFlow} className="text-xs text-cyan-300">Back to login</button> : <div className="flex flex-wrap justify-between gap-2"><button type="button" disabled={loading} onClick={() => { resetFlow(); setRecovery("email"); }} className="text-xs text-cyan-300">Forgot password?</button><button type="button" disabled={loading} onClick={() => { resetFlow(); setRecovery("enroll"); }} className="text-xs text-cyan-300">Verify existing email</button></div>)}
+            </>}
             {/* Main CTA Submit Button (Electric Cyan ➔ Royal Sapphire Gradient) */}
             <button
               type="submit"
@@ -500,7 +662,7 @@ export default function AuthModal({
                 <>
                   <ShieldCheck className="w-4 h-4 text-cyan-100" />
                   <span className="drop-shadow-[0_1px_2px_rgba(0,0,0,0.5)]">
-                    {mode === "login" ? "Sign In & Continue" : "Create Account & Continue"}
+                    {recovery === "email" || recovery === "enroll" ? "Send OTP" : recovery === "password" ? "Reset Password" : challengeID ? "Verify & Continue" : mode === "login" ? "Sign In & Continue" : "Create Account & Continue"}
                   </span>
                 </>
               )}
@@ -516,6 +678,21 @@ export default function AuthModal({
           </div>
         </div>
       </div>
+    </div>
+  );
+}
+
+
+function PasswordMeter({ password }: { password: string }) {
+  const { level, label } = passwordStrength(password);
+  const color = ["bg-slate-700", "bg-rose-400", "bg-amber-400", "bg-lime-400", "bg-emerald-400"][level];
+  return (
+    <div className="mt-2 space-y-1" aria-live="polite">
+      <div className="flex gap-1" aria-hidden="true">
+        {[1, 2, 3, 4].map(segment => <span key={segment} className={`h-1 flex-1 rounded-full ${segment <= level ? color : "bg-slate-700"}`} />)}
+      </div>
+      <p className="text-[10px] text-slate-300">{label} · Minimum 8 characters; 15+ recommended</p>
+      <p className="text-[10px] text-slate-400">Use a long, unique password and avoid common phrases.</p>
     </div>
   );
 }

@@ -30,7 +30,7 @@ paths:
   /auth/register:
     post:
       summary: Register User
-      description: Creates a new user account and initializes a paper-trading wallet with initial virtual balance.
+      description: When email OTP is enabled, initiates signup and returns a challenge. Otherwise registers directly.
       tags: [Authentication]
       requestBody:
         required: true
@@ -39,6 +39,8 @@ paths:
             schema:
               $ref: '#/components/schemas/RegisterRequest'
       responses:
+        '202':
+          description: Email verification required; data contains challenge_id, email, expires_in, resend_after
         '201':
           description: User registered successfully
           content:
@@ -47,6 +49,198 @@ paths:
                 $ref: '#/components/schemas/SuccessResponse'
         '400':
           $ref: '#/components/responses/BadRequest'
+
+  /auth/verify-email:
+    post:
+      summary: Verify signup email
+      tags: [Authentication]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, challenge_id, code]
+              properties:
+                email:
+                  type: string
+                challenge_id:
+                  type: string
+                code:
+                  type: string
+                  minLength: 6
+                  maxLength: 6
+      responses:
+        '201':
+          description: Account and wallet created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '429':
+          description: Too many requests
+        '503':
+          description: Service temporarily unavailable
+
+  /auth/resend-otp:
+    post:
+      summary: Resend signup code
+      tags: [Authentication]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, email, password]
+              properties:
+                name:
+                  type: string
+                email:
+                  type: string
+                password:
+                  type: string
+                  minLength: 8
+                  maxLength: 32
+      responses:
+        '202':
+          description: New verification challenge
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '429':
+          description: Too many requests
+        '503':
+          description: Service temporarily unavailable
+
+  /auth/forgot-password:
+    post:
+      summary: Request password recovery
+      tags: [Authentication]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email:
+                  type: string
+      responses:
+        '202':
+          description: Generic response with challenge_id
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '429':
+          description: Too many requests
+        '503':
+          description: Service temporarily unavailable
+
+  /auth/verify-reset-otp:
+    post:
+      summary: Verify recovery OTP
+      tags: [Authentication]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, challenge_id, code]
+              properties:
+                email:
+                  type: string
+                challenge_id:
+                  type: string
+                code:
+                  type: string
+                  minLength: 6
+                  maxLength: 6
+      responses:
+        '200':
+          description: Single-use reset_token
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '429':
+          description: Too many requests
+        '503':
+          description: Service temporarily unavailable
+
+  /auth/reset-password:
+    post:
+      summary: Reset password and revoke sessions
+      tags: [Authentication]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reset_token, password]
+              properties:
+                reset_token:
+                  type: string
+                password:
+                  type: string
+                  minLength: 8
+                  maxLength: 32
+      responses:
+        '200':
+          description: Password changed
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '429':
+          description: Too many requests
+        '503':
+          description: Service temporarily unavailable
+
+  /auth/enroll-email:
+    post:
+      summary: Existing account verification challenge
+      tags: [Authentication]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email:
+                  type: string
+                password:
+                  type: string
+      responses:
+        '202':
+          description: Existing account verification challenge
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '429':
+          description: Too many requests
+
+  /auth/verify-enrollment:
+    post:
+      summary: Existing email verified
+      tags: [Authentication]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, challenge_id, code]
+              properties:
+                email:
+                  type: string
+                challenge_id:
+                  type: string
+                code:
+                  type: string
+      responses:
+        '200':
+          description: Existing email verified
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '429':
+          description: Too many requests
 
   /auth/login:
     post:

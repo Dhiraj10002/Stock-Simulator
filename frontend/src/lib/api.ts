@@ -83,7 +83,7 @@ export async function sessionFetch(url: string, options: RequestInit = {}): Prom
       res = await run();
     }
   }
-  if (res.status === 401 && privatePath(path) && path !== "/auth/login" && path !== "/auth/register" && path !== "/auth/refresh") {
+  if (res.status === 401 && privatePath(path) && path !== "/auth/login" && path !== "/auth/register" && path !== "/auth/verify-email" && path !== "/auth/resend-otp" && path !== "/auth/forgot-password" && path !== "/auth/verify-reset-otp" && path !== "/auth/reset-password" && path !== "/auth/enroll-email" && path !== "/auth/verify-enrollment" && path !== "/auth/refresh") {
     if (!getAuthToken()) {
       clearAuthTokens({ redirect: true });
     }

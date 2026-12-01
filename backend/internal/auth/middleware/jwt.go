@@ -1,6 +1,11 @@
 package middleware
 
 import (
+	"context"
+	"errors"
+	"github.com/Dhiraj10002/Stock-Simulator/backend/internal/database"
+	"github.com/Dhiraj10002/Stock-Simulator/backend/internal/model"
+	"github.com/google/uuid"
 	"net/http"
 	"strings"
 
@@ -11,7 +16,27 @@ import (
 
 const UserIDKey = "user_id"
 
-func Authenticate(jwtSecret string) gin.HandlerFunc {
+type VersionCheck func(context.Context, *token.Claims) error
+
+// CheckAccountVersion uses the authoritative DB, not a stale cached version.
+// A reset invalidates older access tokens even if OTP is subsequently disabled.
+func CheckAccountVersion(ctx context.Context, claims *token.Claims) error {
+	db := database.GetDB()
+	id, err := uuid.Parse(claims.UserID)
+	if err != nil || db == nil {
+		return errors.New("account unavailable")
+	}
+	var user model.User
+	if err := db.WithContext(ctx).Select("auth_version").Where("uuid = ?", id).First(&user).Error; err != nil {
+		return err
+	}
+	if user.AuthVersion != claims.AuthVersion {
+		return errors.New("session revoked")
+	}
+	return nil
+}
+
+func Authenticate(jwtSecret string, checks ...VersionCheck) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		authorization := c.GetHeader("Authorization")
 		parts := strings.Fields(authorization)
@@ -28,6 +53,13 @@ func Authenticate(jwtSecret string) gin.HandlerFunc {
 			return
 		}
 
+		for _, check := range checks {
+			if err := check(c.Request.Context(), claims); err != nil {
+				response.Error(c, http.StatusUnauthorized, "Unauthorized", nil)
+				c.Abort()
+				return
+			}
+		}
 		c.Set(UserIDKey, claims.UserID)
 		c.Next()
 	}

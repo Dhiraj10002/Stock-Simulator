@@ -45,7 +45,8 @@ var openAPISpec []byte
 type SetupOption func(*setupOptions)
 
 type setupOptions struct {
-	ordersHandler *orderHandler.OrderHandler
+	ordersHandler       *orderHandler.OrderHandler
+	accountVersionCheck authMiddleware.VersionCheck
 }
 
 func WithOrderHandler(oh *orderHandler.OrderHandler) SetupOption {
@@ -55,7 +56,7 @@ func WithOrderHandler(oh *orderHandler.OrderHandler) SetupOption {
 }
 
 func Setup(ctx context.Context, cfg *config.Config, opts ...SetupOption) *gin.Engine {
-	var sOpts setupOptions
+	sOpts := setupOptions{accountVersionCheck: authMiddleware.CheckAccountVersion}
 	for _, opt := range opts {
 		opt(&sOpts)
 	}
@@ -93,6 +94,9 @@ func Setup(ctx context.Context, cfg *config.Config, opts ...SetupOption) *gin.En
 	if database.GetDB() != nil {
 		market.Service().SetDB(database.GetDB())
 		market.Service().SetInstrumentFinder(newInstrumentFinder(database.GetDB(), cfg.RedisOperationTimeout))
+	}
+	if err := auth.ConfigureEmailOTP(market.Service().Client()); err != nil {
+		panic(err)
 	}
 	accountEvents := accountchanges.Configure(ctx, market.Service().Client())
 	portfolio := portfolioHandler.New(market.Service())
@@ -200,12 +204,19 @@ func Setup(ctx context.Context, cfg *config.Config, opts ...SetupOption) *gin.En
 		}
 
 		api.POST("/auth/register", authLimit, auth.Register)
+		api.POST("/auth/verify-email", authLimit, auth.VerifyEmail)
+		api.POST("/auth/resend-otp", authLimit, auth.ResendOTP)
 		api.POST("/auth/login", authLimit, auth.Login)
 		api.POST("/auth/refresh", authLimit, auth.Refresh)
 		api.POST("/auth/logout", authLimit, auth.Logout)
-		api.GET("/auth/me", authMiddleware.Authenticate(cfg.JWTSecret), auth.Me)
+		api.POST("/auth/forgot-password", authLimit, auth.ForgotPassword)
+		api.POST("/auth/verify-reset-otp", authLimit, auth.VerifyResetOTP)
+		api.POST("/auth/reset-password", authLimit, auth.ResetPassword)
+		api.POST("/auth/enroll-email", authLimit, auth.BeginEnrollment)
+		api.POST("/auth/verify-enrollment", authLimit, auth.VerifyEnrollment)
+		api.GET("/auth/me", authMiddleware.Authenticate(cfg.JWTSecret, sOpts.accountVersionCheck), auth.Me)
 
-		protected := api.Group("", authMiddleware.Authenticate(cfg.JWTSecret))
+		protected := api.Group("", authMiddleware.Authenticate(cfg.JWTSecret, sOpts.accountVersionCheck))
 		protected.GET("/account/events", accountEvents.Events)
 		protected.GET("/wallet", wallet.Get)
 		protected.GET("/wallet/transactions", wallet.Transactions)
