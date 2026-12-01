@@ -278,7 +278,6 @@ func (h *AuthHandler) ResendOTP(c *gin.Context) {
 	h.Register(c)
 }
 
-
 func authClientIP(c *gin.Context) string {
 	if ip := c.GetString("frontend_client_ip"); ip != "" {
 		return ip
