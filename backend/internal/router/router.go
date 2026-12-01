@@ -115,7 +115,7 @@ func Setup(ctx context.Context, cfg *config.Config, opts ...SetupOption) *gin.En
 		var count int64
 		err := db.WithContext(ctx).Model(&model.Instrument{}).Where("(UPPER(symbol) = ? OR UPPER(symbol) = ?) AND exchange_segment = 'NSE' AND instrument_type = 'EQUITY' AND active = ? AND is_tradable = ?", symbol, symbol+"-EQ", true, true).Count(&count).Error
 		return err == nil && count > 0
-	})
+	}, fundamentals.BudgetPolicy{DailyLimit: cfg.IndianAPIDailyLimit, CycleLimit: cfg.IndianAPICycleLimit, CycleID: cfg.IndianAPICycleID})
 	instruments := instrumentHandler.New()
 	if ctx != nil {
 		go instrumentService.NewService(database.GetDB()).RunLifecycle(ctx)

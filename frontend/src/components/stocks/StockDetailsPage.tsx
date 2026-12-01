@@ -104,6 +104,7 @@ type Fundamentals = {
   status: string;
   message?: string;
   retrieved_at?: string;
+  stale?: boolean;
   metrics: { label: string; value: string }[];
 };
 const price = (value?: number) =>
@@ -269,9 +270,9 @@ function StockDesk({ symbol, token }: { symbol: string; token: string }) {
   const fundamentals = useQuery({
     queryKey: ["stock-fundamentals", canonical],
     queryFn: ({ signal }) =>
-      bounded<Fundamentals>(
+      publicFetch<Fundamentals>(
         `/market/quotes/${encodeURIComponent(canonical!)}/fundamentals`,
-        signal,
+        AbortSignal.any([signal, AbortSignal.timeout(18000)]),
       ),
     enabled: !!canonical,
     staleTime: 300000,
@@ -690,6 +691,11 @@ function StockDesk({ symbol, token }: { symbol: string; token: string }) {
                       : "Recently"}{" "}
                     IST. Retrieval time is not a financial reporting date.
                   </p>
+                  {fund.stale && (
+                    <p role="status" className="mt-3 rounded-xl bg-amber-50 p-3 text-xs text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+                      {fund.message || "Showing previously retrieved fundamentals. Refresh is temporarily unavailable."}
+                    </p>
+                  )}
                   <dl className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-3">
                     {(fund.metrics || []).map((item, i) => (
                       <div
