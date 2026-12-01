@@ -33,6 +33,10 @@ type Config struct {
 	IndianAPIKey        string
 	IndianAPIPlan       string
 
+	IndianAPIDailyLimit int
+	IndianAPICycleLimit int
+	IndianAPICycleID    string
+
 	CORSAllowedOrigins         string
 	TrustedProxies             []string
 	InitialVirtualBalancePaise int64
@@ -70,6 +74,10 @@ func Load() (*Config, error) {
 		GeminiModel:         viper.GetString("GEMINI_MODEL"),
 		IndianAPIKey:        viper.GetString("INDIAN_API_KEY"),
 		IndianAPIPlan:       viper.GetString("INDIAN_API_PLAN"),
+
+		IndianAPIDailyLimit: viper.GetInt("INDIAN_API_DAILY_LIMIT"),
+		IndianAPICycleLimit: viper.GetInt("INDIAN_API_CYCLE_LIMIT"),
+		IndianAPICycleID:    viper.GetString("INDIAN_API_CYCLE_ID"),
 
 		CORSAllowedOrigins:         viper.GetString("CORS_ALLOWED_ORIGINS"),
 		InitialVirtualBalancePaise: viper.GetInt64("INITIAL_VIRTUAL_BALANCE_PAISE"),

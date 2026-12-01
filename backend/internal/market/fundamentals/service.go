@@ -33,6 +33,7 @@ type Snapshot struct {
 	Status      string   `json:"status"`
 	Message     string   `json:"message,omitempty"`
 	RetrievedAt string   `json:"retrieved_at,omitempty"`
+	Stale       bool     `json:"stale,omitempty"`
 	Metrics     []Metric `json:"metrics"`
 }
 type Service struct {
@@ -40,18 +41,52 @@ type Service struct {
 	cache                 *redis.Client
 	client                *http.Client
 	knownEquity           func(context.Context, string) bool
+	budget                BudgetPolicy
+}
+
+const (
+	freshTTL   = 7 * 24 * time.Hour
+	staleTTL   = 30 * 24 * time.Hour
+	failureTTL = 5 * time.Minute
+)
+
+// CycleID is an operator-managed identifier for a confirmed provider allowance.
+// A credential change or calendar month must not silently reset the budget.
+type BudgetPolicy struct {
+	DailyLimit int
+	CycleLimit int
+	CycleID    string
+}
+
+func defaultBudget(policy BudgetPolicy) BudgetPolicy {
+	if policy.DailyLimit == 0 {
+		policy.DailyLimit = 14
+	}
+	if policy.CycleLimit == 0 {
+		policy.CycleLimit = 450
+	}
+	policy.CycleID = strings.TrimSpace(policy.CycleID)
+	if policy.CycleID == "" {
+		policy.CycleID = "initial"
+	}
+	return policy
 }
 
 // Only official vendor origins are allowed. No user-controlled URL or API key is
 // placed in a URL, response, log or client-side bundle.
-func New(key, plan string, client *redis.Client, knownEquity func(context.Context, string) bool) *Service {
+func New(key, plan string, client *redis.Client, knownEquity func(context.Context, string) bool, policies ...BudgetPolicy) *Service {
+	var policy BudgetPolicy
+	if len(policies) > 0 {
+		policy = policies[0]
+	}
+	policy = defaultBudget(policy)
 	hosts := map[string]string{"free": "stock", "hobby": "stock", "developer": "dev", "analyst": "analyst", "growth analyst": "analyst", "growth-analyst": "analyst", "growth_analyst": "analyst", "pro": "pro"}
 	host := hosts[strings.ToLower(strings.TrimSpace(plan))]
 	if host == "" {
 		host = "stock"
 	}
 	return &Service{key: strings.TrimSpace(key), endpoint: "https://" + host + ".indianapi.in/stock", prefix: "market:fundamentals:indianapi:", cache: client,
-		client: &http.Client{Timeout: 12 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, knownEquity: knownEquity}
+		client: &http.Client{Timeout: 12 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, knownEquity: knownEquity, budget: policy}
 }
 
 func unavailable(symbol, status, message string) Snapshot {
@@ -65,47 +100,97 @@ func (s *Service) Get(ctx context.Context, symbol string) Snapshot {
 	if len(symbol) == 0 || len(symbol) > 40 || s.knownEquity == nil || !s.knownEquity(ctx, symbol) {
 		return unavailable(symbol, "UNAVAILABLE", "Company is not a current NSE equity in the instrument master.")
 	}
-	if s.key == "" {
-		return unavailable(symbol, "NOT_CONFIGURED", "A company fundamentals provider is not configured.")
-	}
 	if s.cache == nil {
+		if s.key == "" {
+			return unavailable(symbol, "NOT_CONFIGURED", "A company fundamentals provider is not configured.")
+		}
 		return unavailable(symbol, "UNAVAILABLE", "Fundamentals cache unavailable.")
 	}
-	cacheKey := s.prefix + "v1:" + symbol
+	// v2 excludes legacy snapshots that used weaker exchange identity checks.
+	cacheKey := s.prefix + "v2:" + symbol
+	failureKey := cacheKey + ":failure"
+	var last Snapshot
 	if raw, err := s.cache.Get(ctx, cacheKey).Result(); err == nil {
 		var snapshot Snapshot
-		if json.Unmarshal([]byte(raw), &snapshot) == nil && snapshot.Symbol == symbol {
-			return snapshot
+		if json.Unmarshal([]byte(raw), &snapshot) == nil && snapshot.Symbol == symbol &&
+			snapshot.Source == "IndianAPI" && snapshot.Status == "AVAILABLE" && len(snapshot.Metrics) > 0 {
+			if retrieved, err := time.Parse(time.RFC3339, snapshot.RetrievedAt); err == nil {
+				age := time.Since(retrieved)
+				if age >= 0 && age < staleTTL {
+					last = snapshot
+					if age < freshTTL {
+						return snapshot
+					}
+				}
+			}
 		}
 	} else if !errors.Is(err, redis.Nil) {
 		return unavailable(symbol, "UNAVAILABLE", "Fundamentals cache unavailable.")
 	}
+	fallback := func(failure Snapshot) Snapshot {
+		if last.Status == "AVAILABLE" {
+			last.Stale = true
+			last.Message = "Showing previously retrieved fundamentals. " + failure.Message
+			return last
+		}
+		return failure
+	}
+	if s.key == "" {
+		return fallback(unavailable(symbol, "NOT_CONFIGURED", "A company fundamentals provider is not configured."))
+	}
+	if raw, err := s.cache.Get(ctx, failureKey).Result(); err == nil {
+		var failure Snapshot
+		if json.Unmarshal([]byte(raw), &failure) == nil && failure.Symbol == symbol && failure.Status != "AVAILABLE" {
+			return fallback(failure)
+		}
+	} else if !errors.Is(err, redis.Nil) {
+		return fallback(unavailable(symbol, "UNAVAILABLE", "Fundamentals cache unavailable."))
+	}
 	lockToken := uuid.NewString()
 	lockKey := cacheKey + ":lock"
-	locked, err := s.cache.SetNX(ctx, lockKey, lockToken, 10*time.Second).Result()
+	locked, err := s.cache.SetNX(ctx, lockKey, lockToken, 20*time.Second).Result()
 	if err != nil || !locked {
-		return unavailable(symbol, "UPDATING", "Company fundamentals are being refreshed. Try again shortly.")
+		return fallback(unavailable(symbol, "UPDATING", "Company fundamentals are being refreshed. Try again shortly."))
 	}
 	defer func() {
 		cleanup, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
 		_ = s.cache.Eval(cleanup, `if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('DEL',KEYS[1]) end return 0`, []string{lockKey}, lockToken).Err()
 	}()
-	// Shared daily budget and short burst gate bound requests across app replicas.
-	// These conservative defaults prevent a discovery page consuming the API quota.
+	// Atomic shared accounting: every upstream attempt counts, including failures.
+	// Cycle counters deliberately do not expire; only a verified renewal permits
+	// the operator to change the configured cycle identifier.
 	budgetKey := s.prefix + "budget:" + time.Now().UTC().Format("2006-01-02")
-	allowed, err := s.cache.Eval(ctx, `local n=tonumber(redis.call('GET',KEYS[1]) or '0'); if n>=25 then return 0 end; if not redis.call('SET',KEYS[2],'1','NX','EX',1) then return 0 end; redis.call('INCR',KEYS[1]); redis.call('EXPIRE',KEYS[1],172800); return 1`, []string{budgetKey, s.prefix + "burst"}).Int()
-	if err != nil || allowed != 1 {
-		return unavailable(symbol, "RATE_LIMITED", "Fundamentals refresh budget reached. Cached company data remains available.")
+	cycleKey := s.prefix + "cycle:" + s.budget.CycleID
+	cooldownKey := s.prefix + "cooldown"
+	allowed, err := s.cache.Eval(ctx, `
+if redis.call('EXISTS',KEYS[4]) == 1 then return -1 end
+local daily=tonumber(redis.call('GET',KEYS[1]) or '0')
+local cycle=tonumber(redis.call('GET',KEYS[2]) or '0')
+if daily>=tonumber(ARGV[1]) or cycle>=tonumber(ARGV[2]) then return 0 end
+if not redis.call('SET',KEYS[3],'1','NX','EX',1) then return 0 end
+redis.call('INCR',KEYS[1])
+redis.call('EXPIRE',KEYS[1],172800)
+redis.call('INCR',KEYS[2])
+return 1
+`, []string{budgetKey, cycleKey, s.prefix + "burst", cooldownKey}, s.budget.DailyLimit, s.budget.CycleLimit).Int()
+	if err != nil {
+		return fallback(unavailable(symbol, "UNAVAILABLE", "Fundamentals quota storage unavailable."))
+	}
+	if allowed == -1 {
+		return fallback(unavailable(symbol, "RATE_LIMITED", "Company fundamentals provider is temporarily paused after an access or quota error."))
+	}
+	if allowed != 1 {
+		return fallback(unavailable(symbol, "RATE_LIMITED", "Fundamentals refresh budget reached. Cached company data remains available."))
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.endpoint+"?symbol="+url.QueryEscape(symbol), nil)
 	if err != nil {
-		return unavailable(symbol, "UNAVAILABLE", "Fundamentals request unavailable.")
+		return fallback(unavailable(symbol, "UNAVAILABLE", "Fundamentals request unavailable."))
 	}
 	req.Header.Set("X-API-Key", s.key)
 	req.Header.Set("Accept", "application/json")
 	result := unavailable(symbol, "UNAVAILABLE", "Company fundamentals provider is unavailable.")
-	ttl := 5 * time.Minute
+	var cooldown time.Duration
 	resp, err := s.client.Do(req)
 	if err != nil {
 		var netErr net.Error
@@ -119,6 +204,7 @@ func (s *Service) Get(ctx context.Context, symbol string) Snapshot {
 		defer resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
 			result = providerHTTPFailure(symbol, resp.StatusCode)
+			cooldown = providerCooldown(resp.StatusCode, resp.Header.Get("Retry-After"))
 			slog.Warn("company fundamentals HTTP failure", "symbol", symbol, "status", resp.StatusCode)
 		} else {
 			raw, readErr := io.ReadAll(io.LimitReader(resp.Body, (2<<20)+1))
@@ -126,7 +212,6 @@ func (s *Service) Get(ctx context.Context, symbol string) Snapshot {
 				result.Message = "Company fundamentals provider response could not be read."
 			} else if parsed, parseErr := normalize(raw, symbol); parseErr == nil {
 				result = parsed
-				ttl = 12 * time.Hour
 			} else {
 				result.Message = "Provider company identity or metric format could not be verified."
 			}
@@ -135,10 +220,50 @@ func (s *Service) Get(ctx context.Context, symbol string) Snapshot {
 			}
 		}
 	}
+	// A canceled browser request must not prevent recording a provider quota
+	// response. Keep this detached cache write strictly bounded.
+	persist, stop := context.WithTimeout(context.Background(), 2*time.Second)
+	defer stop()
+	if cooldown > 0 {
+		// Never shorten an existing provider-wide pause with a later response.
+		if err := s.cache.Eval(persist, `local ttl=redis.call('PTTL',KEYS[1]); if ttl < tonumber(ARGV[1]) then redis.call('SET',KEYS[1],'1','PX',ARGV[1]) end return 1`, []string{cooldownKey}, cooldown.Milliseconds()).Err(); err != nil {
+			slog.Warn("company fundamentals cooldown persistence failed")
+		}
+	}
 	if raw, err := json.Marshal(result); err == nil {
-		_ = s.cache.Set(ctx, cacheKey, raw, ttl).Err()
+		if result.Status == "AVAILABLE" {
+			_ = s.cache.Set(persist, cacheKey, raw, staleTTL).Err()
+			_ = s.cache.Del(persist, failureKey).Err()
+		} else {
+			_ = s.cache.Set(persist, failureKey, raw, failureTTL).Err()
+		}
+	}
+	if result.Status != "AVAILABLE" {
+		return fallback(result)
 	}
 	return result
+}
+
+func providerCooldown(status int, retryAfter string) time.Duration {
+	var pause time.Duration
+	switch status {
+	case http.StatusPaymentRequired, http.StatusTooManyRequests:
+		pause = 24 * time.Hour
+	case http.StatusUnauthorized, http.StatusForbidden:
+		pause = time.Hour
+	default:
+		return 0
+	}
+	// Honor a longer valid Retry-After, capped at seven days.
+	if seconds, err := strconv.ParseInt(retryAfter, 10, 64); err == nil && seconds > 0 {
+		if seconds > 7*24*3600 {
+			seconds = 7 * 24 * 3600
+		}
+		pause = max(pause, time.Duration(seconds)*time.Second)
+	} else if until, err := http.ParseTime(retryAfter); err == nil {
+		pause = max(pause, min(time.Until(until), 7*24*time.Hour))
+	}
+	return pause
 }
 
 // Do not expose vendor response bodies or credentials to clients or logs.
@@ -146,7 +271,7 @@ func providerHTTPFailure(symbol string, status int) Snapshot {
 	switch status {
 	case http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound:
 		return unavailable(symbol, "UNAVAILABLE", "Company fundamentals provider access failed. Check the API key, subscription and plan host.")
-	case http.StatusTooManyRequests:
+	case http.StatusPaymentRequired, http.StatusTooManyRequests:
 		return unavailable(symbol, "RATE_LIMITED", "Company fundamentals provider rate limit or quota reached.")
 	default:
 		return unavailable(symbol, "UNAVAILABLE", "Company fundamentals provider returned an unexpected HTTP status.")

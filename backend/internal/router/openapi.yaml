@@ -445,7 +445,9 @@ paths:
         Optional server-side IndianAPI adapter. Requires INDIAN_API_KEY and a
         current NSE equity. Provider ticker identity must match the instrument.
         Metrics retain provider labels, units and reporting periods. Retrieved
-        time is not a financial reporting date. Never use these metrics for fills.
+        time is not a financial reporting date. Previously verified data may be
+        returned with stale=true after seven days, for at most thirty days from
+        retrieval, if a refresh is blocked or fails. Never use these metrics for fills.
       tags: [Market]
       parameters:
         - name: symbol
@@ -469,6 +471,7 @@ paths:
                       status: { type: string, enum: [AVAILABLE, NOT_CONFIGURED, UNAVAILABLE, UPDATING, RATE_LIMITED] }
                       message: { type: string }
                       retrieved_at: { type: string, format: date-time }
+                      stale: { type: boolean, description: Previously retrieved metrics after a blocked or failed refresh }
                       metrics:
                         type: array
                         items:

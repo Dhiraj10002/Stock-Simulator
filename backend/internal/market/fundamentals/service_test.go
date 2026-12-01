@@ -160,7 +160,7 @@ func TestFundamentalsRedisCacheBudgetAndProviderErrors(t *testing.T) {
 		t.Fatal("provider failure was not cached")
 	}
 	budgetKey := prefix + "budget:" + time.Now().UTC().Format("2006-01-02")
-	_ = r.Set(t.Context(), budgetKey, 25, time.Hour).Err()
+	_ = r.Set(t.Context(), budgetKey, 14, time.Hour).Err()
 	limited := s.Get(t.Context(), "RELIANCE")
 	if limited.Status != "RATE_LIMITED" || calls.Load() != 2 {
 		t.Fatal("daily budget bypassed")
@@ -186,10 +186,10 @@ func TestFundamentalsNSEIdentityTakesPrecedenceOverVendorID(t *testing.T) {
 }
 
 func TestFundamentalsProviderHTTPFailure(t *testing.T) {
-	for _, code := range []int{400, 401, 403, 404, 429, 500, 503} {
+	for _, code := range []int{400, 401, 402, 403, 404, 429, 500, 503} {
 		got := providerHTTPFailure("DELHIVERY", code)
 		want := "UNAVAILABLE"
-		if code == 429 {
+		if code == 429 || code == 402 {
 			want = "RATE_LIMITED"
 		}
 		if got.Status != want || len(got.Metrics) != 0 || got.Message == "" {
@@ -198,5 +198,123 @@ func TestFundamentalsProviderHTTPFailure(t *testing.T) {
 	}
 	if New("key", "Growth Analyst", nil, nil).endpoint != "https://analyst.indianapi.in/stock" {
 		t.Fatal("growth analyst plan host mismatch")
+	}
+}
+
+func TestFundamentalsQuotaPolicyAndCooldown(t *testing.T) {
+	policy := defaultBudget(BudgetPolicy{})
+	if policy.DailyLimit != 14 || policy.CycleLimit != 450 || policy.CycleID != "initial" {
+		t.Fatal(policy)
+	}
+	policy = defaultBudget(BudgetPolicy{DailyLimit: 3, CycleLimit: 7, CycleID: "confirmed-period"})
+	if policy.DailyLimit != 3 || policy.CycleLimit != 7 || policy.CycleID != "confirmed-period" {
+		t.Fatal(policy)
+	}
+	if providerCooldown(429, "") != 24*time.Hour || providerCooldown(402, "") != 24*time.Hour ||
+		providerCooldown(403, "") != time.Hour || providerCooldown(500, "") != 0 ||
+		providerCooldown(429, "172800") != 48*time.Hour {
+		t.Fatal("unexpected provider cooldown")
+	}
+}
+
+func TestFundamentalsCacheExpiryQuotaAndRecovery(t *testing.T) {
+	rawURL := os.Getenv("TEST_REDIS_URL")
+	if rawURL == "" {
+		t.Skip("TEST_REDIS_URL not configured")
+	}
+	options, err := redis.ParseURL(rawURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := redis.NewClient(options)
+	defer r.Close()
+	ctx := t.Context()
+	if err := r.Ping(ctx).Err(); err != nil {
+		t.Fatal(err)
+	}
+	prefix := "test:fundamentals:" + uuid.NewString() + ":"
+	defer func() {
+		keys, _ := r.Keys(ctx, prefix+"*").Result()
+		if len(keys) > 0 {
+			_ = r.Del(ctx, keys...).Err()
+		}
+	}()
+	var calls atomic.Int32
+	var quota atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		calls.Add(1)
+		if quota.Load() {
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"tickerId": req.URL.Query().Get("symbol"), "keyMetrics": map[string]any{"PE": 12}})
+	}))
+	defer server.Close()
+	s := New("fixture-key", "free", r, func(context.Context, string) bool { return true }, BudgetPolicy{DailyLimit: 10, CycleLimit: 3, CycleID: "test"})
+	s.endpoint, s.prefix = server.URL, prefix
+	clear := func(keys ...string) {
+		t.Helper()
+		if err := r.Del(ctx, keys...).Err(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first := s.Get(ctx, "TCS")
+	if first.Status != "AVAILABLE" || first.Stale || calls.Load() != 1 {
+		t.Fatal(first, calls.Load())
+	}
+	key := prefix + "v2:TCS"
+	if ttl := r.TTL(ctx, key).Val(); ttl < staleTTL-time.Minute || ttl > staleTTL {
+		t.Fatal("unexpected retention", ttl)
+	}
+	if got := s.Get(ctx, "TCS"); got.RetrievedAt != first.RetrievedAt || calls.Load() != 1 {
+		t.Fatal("fresh cache did not prevent request", got)
+	}
+	age := func(d time.Duration) Snapshot {
+		t.Helper()
+		old := first
+		old.RetrievedAt = time.Now().Add(-d).UTC().Format(time.RFC3339)
+		raw, err := json.Marshal(old)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := r.Set(ctx, key, raw, staleTTL).Err(); err != nil {
+			t.Fatal(err)
+		}
+		return old
+	}
+	older := age(8 * 24 * time.Hour)
+	clear(prefix + "burst")
+	quota.Store(true)
+	got := s.Get(ctx, "TCS")
+	if got.Status != "AVAILABLE" || !got.Stale || got.RetrievedAt != older.RetrievedAt || len(got.Metrics) == 0 || calls.Load() != 2 {
+		t.Fatal("last good snapshot lost", got, calls.Load())
+	}
+	if ttl := r.TTL(ctx, prefix+"cooldown").Val(); ttl < 23*time.Hour {
+		t.Fatal("provider pause missing", ttl)
+	}
+	clear(prefix + "burst")
+	if got := s.Get(ctx, "INFY"); got.Status != "RATE_LIMITED" || calls.Load() != 2 {
+		t.Fatal("cooldown did not protect other symbols", got)
+	}
+	// Simulate expiry, not a real account quota reset.
+	clear(prefix+"cooldown", key+":failure")
+	quota.Store(false)
+	if got := s.Get(ctx, "TCS"); got.Status != "AVAILABLE" || got.Stale || got.RetrievedAt == older.RetrievedAt || calls.Load() != 3 {
+		t.Fatal("refresh did not recover", got)
+	}
+	clear(prefix + "burst")
+	if got := s.Get(ctx, "INFY"); got.Status != "RATE_LIMITED" || calls.Load() != 3 {
+		t.Fatal("cycle budget bypassed", got)
+	}
+	// A stale snapshot beyond the retention limit is not returned even if Redis
+	// still holds an invalidly extended record.
+	age(31 * 24 * time.Hour)
+	if got := s.Get(ctx, "TCS"); got.Status != "RATE_LIMITED" || len(got.Metrics) != 0 || calls.Load() != 3 {
+		t.Fatal("expired snapshot served", got)
+	}
+	rotated := New("different-fixture-key", "free", r, func(context.Context, string) bool { return true }, s.budget)
+	rotated.endpoint, rotated.prefix = server.URL, prefix
+	if got := rotated.Get(ctx, "INFY"); got.Status != "RATE_LIMITED" || calls.Load() != 3 {
+		t.Fatal("credential rotation reset the cycle budget", got)
 	}
 }

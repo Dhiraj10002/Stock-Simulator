@@ -7,6 +7,7 @@ async function setup(
   options: {
     closed?: boolean;
     unavailable?: boolean;
+    staleFundamentals?: boolean;
     uncertain?: boolean;
   } = {},
 ) {
@@ -118,6 +119,8 @@ async function setup(
             source: "IndianAPI",
             status: "AVAILABLE",
             retrieved_at: "2026-10-02T11:00:00Z",
+            stale: !!options.staleFundamentals,
+            ...(options.staleFundamentals ? { message: "Showing previously retrieved fundamentals. Provider quota reached." } : {}),
             metrics: [
               { label: "P/E (TTM)", value: "25.6" },
               { label: "EPS (INR, FY2026)", value: "-12.5" },
@@ -572,3 +575,11 @@ for (const side of ["BUY", "SELL"] as const) {
     });
   }
 }
+
+test("stale verified company fundamentals display a warning and original metrics", async ({ page }) => {
+  await setup(page, { staleFundamentals: true });
+  const fund = page.getByRole("region", { name: "Company fundamentals" });
+  await expect(fund.getByText("P/E (TTM)", { exact: true })).toBeVisible();
+  await expect(fund.getByText("Showing previously retrieved fundamentals. Provider quota reached.", { exact: true })).toBeVisible();
+  await expect(fund.getByText("Retrieval time is not a financial reporting date.", { exact: false })).toBeVisible();
+});
