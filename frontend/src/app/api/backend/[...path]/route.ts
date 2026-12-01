@@ -41,7 +41,7 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
   const accountStream = endpoint === "account/events";
   if (path[0] === "account" && !accountStream) return failure(404, "Endpoint not found");
   if (accountStream && request.method !== "GET") return failure(405, "Method not allowed");
-  const authWrite = ["auth/register", "auth/login", "auth/refresh", "auth/logout", "auth/verify-email", "auth/resend-otp"].includes(endpoint);
+  const authWrite = ["auth/register", "auth/login", "auth/refresh", "auth/logout", "auth/verify-email", "auth/resend-otp", "auth/forgot-password", "auth/verify-reset-otp", "auth/reset-password"].includes(endpoint);
   if (path[0] === "auth" && endpoint !== "auth/me" && !authWrite) return failure(404, "Endpoint not found");
   if (authWrite && request.method !== "POST") return failure(405, "Method not allowed");
   if (!["GET", "HEAD"].includes(request.method)) {

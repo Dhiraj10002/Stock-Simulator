@@ -48,6 +48,9 @@ export default function AuthModal({
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [recovery, setRecovery] = useState<"" | "email" | "code" | "password">("");
+  const [resetToken, setResetToken] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [challengeID, setChallengeID] = useState("");
   const [code, setCode] = useState("");
   const [resendAt, setResendAt] = useState(0);
@@ -62,6 +65,9 @@ export default function AuthModal({
     queueMicrotask(() => {
       setMode(initialMode);
       setError(null);
+      setRecovery("");
+      setResetToken("");
+      setConfirmPassword("");
       setChallengeID("");
       setCode("");
       setPassword("");
@@ -205,12 +211,37 @@ export default function AuthModal({
     return false;
   };
 
+  const requestReset = async () => {
+    const res = await sessionFetch("/auth/forgot-password", {
+      method: "POST", body: JSON.stringify({ email: email.trim().toLowerCase() }),
+    });
+    const body = await res.json();
+    if (!res.ok || !body.success || typeof body.data?.challenge_id !== "string") throw new Error(body.message || "Recovery unavailable");
+    setChallengeID(body.data.challenge_id);
+    setCode("");
+    setRecovery("code");
+    const now = Date.now();
+    setClock(now);
+    setResendAt(now + 60000);
+  };
+
+  const resetFlow = () => {
+    setRecovery("");
+    setResetToken("");
+    setConfirmPassword("");
+    setChallengeID("");
+    setCode("");
+    setPassword("");
+    setError(null);
+  };
+
   const resend = async () => {
     if (loading || Date.now() < resendAt) return;
     setLoading(true);
     setError(null);
     try {
-      await sendSignup(true);
+      if (recovery === "code") await requestReset();
+      else await sendSignup(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to resend code");
     } finally {
@@ -224,9 +255,37 @@ export default function AuthModal({
     setError(null);
 
     try {
+      if (recovery === "email") {
+        await requestReset();
+        return;
+      }
+      if (recovery === "code") {
+        const res = await sessionFetch("/auth/verify-reset-otp", { method: "POST",
+          body: JSON.stringify({ email: email.trim().toLowerCase(), challenge_id: challengeID, code }) });
+        const body = await res.json();
+        if (!res.ok || !body.success || typeof body.data?.reset_token !== "string") throw new Error(body.message || "Verification failed");
+        setResetToken(body.data.reset_token);
+        setChallengeID("");
+        setCode("");
+        setPassword("");
+        setRecovery("password");
+        return;
+      }
+      if (recovery === "password") {
+        if (Array.from(password).length < 8 || Array.from(password).length > 32 || new TextEncoder().encode(password).length > 72) throw new Error("Use 8–32 characters, at most 72 UTF-8 bytes");
+        if (password !== confirmPassword) throw new Error("Passwords do not match");
+        const res = await sessionFetch("/auth/reset-password", { method: "POST",
+          body: JSON.stringify({ reset_token: resetToken, password }) });
+        const body = await res.json();
+        if (!res.ok || !body.success) throw new Error(body.message || "Password reset failed");
+        resetFlow();
+        setMode("login");
+        addToast("Password reset", "Sign in with your new password.", "success");
+        return;
+      }
       if (mode === "register") {
-        if (Array.from(password).length < 6) {
-          throw new Error("Password must be at least 6 characters");
+        if (Array.from(password).length < 8) {
+          throw new Error("Password must be at least 8 characters");
         }
         if (challengeID) {
           const res = await sessionFetch("/auth/verify-email", {
@@ -416,10 +475,7 @@ export default function AuthModal({
               disabled={loading}
               onClick={() => {
                 setMode("login");
-                setError(null);
-                setChallengeID("");
-                setCode("");
-                setPassword("");
+                resetFlow();
               }}
               className={`flex-1 py-2 text-xs font-semibold rounded-lg transition-all duration-200 cursor-pointer ${
                 mode === "login"
@@ -434,10 +490,7 @@ export default function AuthModal({
               disabled={loading}
               onClick={() => {
                 setMode("register");
-                setError(null);
-                setChallengeID("");
-                setCode("");
-                setPassword("");
+                resetFlow();
               }}
               className={`flex-1 py-2 text-xs font-semibold rounded-lg transition-all duration-200 cursor-pointer ${
                 mode === "register"
@@ -459,14 +512,33 @@ export default function AuthModal({
 
           {/* Main Form */}
           <form onSubmit={handleSubmit} className="space-y-3.5">
-            {challengeID ? (
+            {recovery === "email" ? (
               <div className="space-y-3">
-                <p className="text-sm font-semibold text-white">Verify your email</p>
-                <p className="text-xs text-slate-400">Enter the six-digit code sent to {email}. It expires after five minutes.</p>
+                <p className="text-sm font-semibold text-white">Forgot password?</p>
+                <p className="text-xs text-slate-400">If your account has a verified email, we will send a code.</p>
+                <label htmlFor="recovery-email" className="text-xs text-slate-300">Email address</label>
+                <input id="recovery-email" type="email" autoComplete="email" required value={email} onChange={e => setEmail(e.target.value)} className="w-full rounded-xl border border-white/10 bg-white/5 p-3 text-white" />
+                <button type="button" disabled={loading} onClick={resetFlow} className="text-xs text-cyan-300">Back to login</button>
+              </div>
+            ) : recovery === "password" ? (
+              <div className="space-y-3">
+                <p className="text-sm font-semibold text-white">Create a new password</p>
+                <label htmlFor="reset-password" className="text-xs text-slate-300">New password</label>
+                <input id="reset-password" type={showPassword ? "text" : "password"} autoComplete="new-password" required minLength={8} value={password} onChange={e => setPassword(e.target.value)} className="w-full rounded-xl border border-white/10 bg-white/5 p-3 text-white" />
+                <PasswordMeter password={password} />
+                <label htmlFor="confirm-reset" className="text-xs text-slate-300">Confirm new password</label>
+                <input id="confirm-reset" type={showPassword ? "text" : "password"} autoComplete="new-password" required value={confirmPassword} onChange={e => setConfirmPassword(e.target.value)} className="w-full rounded-xl border border-white/10 bg-white/5 p-3 text-white" />
+                <button type="button" onClick={() => setShowPassword(!showPassword)} className="text-xs text-cyan-300">{showPassword ? "Hide passwords" : "Show passwords"}</button>
+                <button type="button" disabled={loading} onClick={resetFlow} className="ml-4 text-xs text-slate-300">Back to login</button>
+              </div>
+            ) : challengeID ? (
+              <div className="space-y-3">
+                <p className="text-sm font-semibold text-white">{recovery ? "Verify reset code" : "Verify your email"}</p>
+                <p className="text-xs text-slate-400">{recovery ? "If eligible, a code was sent to " : "Enter the six-digit code sent to "}{email}. It expires after five minutes.</p>
                 <label htmlFor="signup-otp" className="text-xs text-slate-300">Verification code</label>
                 <input id="signup-otp" value={code} onChange={e => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))} required pattern="[0-9]{6}" inputMode="numeric" autoComplete="one-time-code" className="w-full rounded-xl border border-white/10 bg-white/5 p-3 text-center text-lg tracking-widest text-white" />
                 <button type="button" disabled={loading || clock < resendAt} onClick={resend} className="text-xs text-cyan-300 disabled:opacity-50">{clock < resendAt ? `Resend in ${Math.ceil((resendAt - clock) / 1000)}s` : "Resend OTP"}</button>
-                <button type="button" disabled={loading} onClick={() => { setChallengeID(""); setCode(""); setError(null); }} className="ml-4 text-xs text-slate-300">Change details</button>
+                <button type="button" disabled={loading} onClick={() => { setChallengeID(""); setCode(""); setError(null); if (recovery) setRecovery("email"); }} className="ml-4 text-xs text-slate-300">Change details</button>
               </div>
             ) : <>
             {mode === "register" && (
@@ -516,8 +588,8 @@ export default function AuthModal({
                 <input
                   type={showPassword ? "text" : "password"}
                   required
-                  minLength={mode === "register" ? 6 : undefined}
-                  placeholder={mode === "register" ? "Minimum 6 characters" : "••••••••"}
+                  minLength={mode === "register" ? 8 : undefined}
+                  placeholder={mode === "register" ? "Minimum 8 characters" : "••••••••"}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   className="w-full pl-10 pr-10 py-2.5 bg-white/[0.03] border border-white/10 hover:border-white/20 focus:border-cyan-400/70 focus:bg-cyan-950/15 focus:shadow-[0_0_20px_rgba(6,182,212,0.18)] focus:outline-none rounded-xl text-xs text-white placeholder-slate-500 transition-all"
@@ -536,21 +608,12 @@ export default function AuthModal({
                 </button>
               </div>
               {mode === "register" && (
-                <div className="mt-2 space-y-1" aria-live="polite">
-                  <div className="flex gap-1" aria-hidden="true">
-                    {[1, 2, 3, 4].map((segment) => {
-                      const { level } = passwordStrength(password);
-                      const color = ["bg-slate-700", "bg-rose-400", "bg-amber-400", "bg-lime-400", "bg-emerald-400"][level];
-                      return <span key={segment} className={`h-1 flex-1 rounded-full ${segment <= level ? color : "bg-slate-700"}`} />;
-                    })}
-                  </div>
-                  <p className="text-[10px] text-slate-300">{passwordStrength(password).label} · Minimum 6 characters; 15+ recommended</p>
-                  <p className="text-[10px] text-slate-400">Use a long, unique password and avoid common phrases.</p>
-                </div>
+                <PasswordMeter password={password} />
               )}
             </div>
 
 
+            {mode === "login" && <button type="button" disabled={loading} onClick={() => { resetFlow(); setRecovery("email"); }} className="text-xs text-cyan-300">Forgot password?</button>}
             </>}
             {/* Main CTA Submit Button (Electric Cyan ➔ Royal Sapphire Gradient) */}
             <button
@@ -570,7 +633,7 @@ export default function AuthModal({
                 <>
                   <ShieldCheck className="w-4 h-4 text-cyan-100" />
                   <span className="drop-shadow-[0_1px_2px_rgba(0,0,0,0.5)]">
-                    {challengeID ? "Verify & Continue" : mode === "login" ? "Sign In & Continue" : "Create Account & Continue"}
+                    {recovery === "email" ? "Send OTP" : recovery === "password" ? "Reset Password" : challengeID ? "Verify & Continue" : mode === "login" ? "Sign In & Continue" : "Create Account & Continue"}
                   </span>
                 </>
               )}
@@ -586,6 +649,21 @@ export default function AuthModal({
           </div>
         </div>
       </div>
+    </div>
+  );
+}
+
+
+function PasswordMeter({ password }: { password: string }) {
+  const { level, label } = passwordStrength(password);
+  const color = ["bg-slate-700", "bg-rose-400", "bg-amber-400", "bg-lime-400", "bg-emerald-400"][level];
+  return (
+    <div className="mt-2 space-y-1" aria-live="polite">
+      <div className="flex gap-1" aria-hidden="true">
+        {[1, 2, 3, 4].map(segment => <span key={segment} className={`h-1 flex-1 rounded-full ${segment <= level ? color : "bg-slate-700"}`} />)}
+      </div>
+      <p className="text-[10px] text-slate-300">{label} · Minimum 8 characters; 15+ recommended</p>
+      <p className="text-[10px] text-slate-400">Use a long, unique password and avoid common phrases.</p>
     </div>
   );
 }

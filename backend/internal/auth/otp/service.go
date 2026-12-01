@@ -123,6 +123,14 @@ var verifyScript = redis.NewScript(
 // the trusted proxy/peer, not arbitrary request headers. The caller validates
 // the email and checks eligibility before issuing a challenge.
 func (s *Service) Issue(ctx context.Context, purpose, email, clientIP, payload string) (string, error) {
+	return s.issue(ctx, purpose, email, clientIP, payload, true)
+}
+
+func (s *Service) IssueDummyReset(ctx context.Context, email, clientIP string) (string, error) {
+	return s.issue(ctx, Reset, email, clientIP, "", false)
+}
+
+func (s *Service) issue(ctx context.Context, purpose, email, clientIP, payload string, deliver bool) (string, error) {
 	email = normalizeEmail(email)
 	if !validPurpose(purpose) || email == "" || len(email) > 255 || clientIP == "" || len(clientIP) > 128 || len(payload) > 4096 {
 		return "", ErrInvalid
@@ -143,6 +151,9 @@ func (s *Service) Issue(ctx context.Context, purpose, email, clientIP, payload s
 	}
 	if ok != 1 {
 		return "", ErrLimited
+	}
+	if !deliver {
+		return id, nil
 	}
 	if err := s.sender.SendOTP(ctx, email, purpose, code); err != nil {
 		// Conditional deletion avoids deleting a concurrently replaced challenge.

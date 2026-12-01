@@ -64,8 +64,10 @@ func (s *AuthService) BeginSignup(ctx context.Context, req dto.RegisterRequest, 
 	}
 	email := strings.ToLower(strings.TrimSpace(req.Email))
 	name := strings.TrimSpace(req.Name)
-	if len(email) > 255 || len(req.Password) > 72 || len([]rune(req.Password)) < 6 ||
-		len([]rune(req.Password)) > 32 || len([]rune(name)) < 2 || len([]rune(name)) > 100 {
+	if err := validateNewPassword(req.Password); err != nil {
+		return "", err
+	}
+	if len(email) > 255 || len([]rune(name)) < 2 || len([]rune(name)) > 100 {
 		return "", ErrSignupRejected
 	}
 	available, err := signupEmailAvailable(ctx, email)

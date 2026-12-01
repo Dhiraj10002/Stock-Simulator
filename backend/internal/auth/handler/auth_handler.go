@@ -4,6 +4,9 @@ import (
 	"net/http"
 	"errors"
 	"strings"
+	"time"
+	"crypto/rand"
+	"encoding/hex"
 	"github.com/Dhiraj10002/Stock-Simulator/backend/internal/auth/otp"
 	"github.com/redis/go-redis/v9"
 
@@ -147,6 +150,8 @@ func signupOTPError(c *gin.Context, err error) {
 		response.Error(c, http.StatusTooManyRequests, "Too many verification requests; try again later", nil)
 	case errors.Is(err, otp.ErrInvalid):
 		response.Error(c, http.StatusBadRequest, "Invalid or expired verification code", nil)
+	case errors.Is(err, service.ErrPasswordPolicy):
+		response.Error(c, http.StatusBadRequest, err.Error(), nil)
 	case errors.Is(err, service.ErrSignupRejected):
 		response.Error(c, http.StatusBadRequest, "Unable to complete signup; try signing in or use another email", nil)
 	default:
@@ -173,4 +178,91 @@ func (h *AuthHandler) VerifyEmail(c *gin.Context) {
 		return
 	}
 	response.Success(c, http.StatusCreated, "Email verified and account created", nil)
+}
+
+
+func (h *AuthHandler) ForgotPassword(c *gin.Context) {
+	if !h.service.EmailOTPEnabled() {
+		response.Error(c, http.StatusNotFound, "Endpoint not found", nil)
+		return
+	}
+	var req struct {
+		Email string `json:"email" binding:"required,email,max=255"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.Error(c, http.StatusBadRequest, "Invalid email address", nil)
+		return
+	}
+	start := time.Now()
+	ip := c.GetString("frontend_client_ip")
+	if ip == "" {
+		ip = c.ClientIP()
+	}
+	id, err := h.service.BeginPasswordReset(c.Request.Context(), req.Email, ip)
+	if err != nil {
+		// Do not distinguish an unknown account, exhausted quota or provider
+		// error from an accepted request. A random decoy cannot authorize reset.
+		var b [16]byte
+		if _, err := rand.Read(b[:]); err != nil {
+			response.Error(c, http.StatusServiceUnavailable, "Recovery temporarily unavailable", nil)
+			return
+		}
+		id = hex.EncodeToString(b[:])
+	}
+	// Bound the most obvious timing discrepancy; a slow upstream can still
+	// exceed this floor. Keep this limitation explicit in the review.
+	if wait := 1500*time.Millisecond - time.Since(start); wait > 0 {
+		timer := time.NewTimer(wait)
+		defer timer.Stop()
+		select {
+		case <-timer.C:
+		case <-c.Request.Context().Done():
+			return
+		}
+	}
+	response.Success(c, http.StatusAccepted, "If the account is eligible, a code will be sent", gin.H{
+		"challenge_id": id, "expires_in": 300, "resend_after": 60,
+	})
+}
+
+func (h *AuthHandler) VerifyResetOTP(c *gin.Context) {
+	if !h.service.EmailOTPEnabled() {
+		response.Error(c, http.StatusNotFound, "Endpoint not found", nil)
+		return
+	}
+	var req struct {
+		Email string `json:"email" binding:"required,email,max=255"`
+		ChallengeID string `json:"challenge_id" binding:"required,len=32"`
+		Code string `json:"code" binding:"required,len=6"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.Error(c, http.StatusBadRequest, "Invalid verification request", nil)
+		return
+	}
+	grant, err := h.service.VerifyPasswordReset(c.Request.Context(), req.Email, req.ChallengeID, req.Code)
+	if err != nil {
+		signupOTPError(c, err)
+		return
+	}
+	response.Success(c, http.StatusOK, "Code verified", gin.H{"reset_token": grant, "expires_in": 300})
+}
+
+func (h *AuthHandler) ResetPassword(c *gin.Context) {
+	if !h.service.EmailOTPEnabled() {
+		response.Error(c, http.StatusNotFound, "Endpoint not found", nil)
+		return
+	}
+	var req struct {
+		Token string `json:"reset_token" binding:"required,len=64"`
+		Password string `json:"password" binding:"required,min=8,max=32"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.Error(c, http.StatusBadRequest, "Invalid reset request; password must be 8–32 characters", nil)
+		return
+	}
+	if err := h.service.ResetPassword(c.Request.Context(), req.Token, req.Password); err != nil {
+		signupOTPError(c, err)
+		return
+	}
+	response.Success(c, http.StatusOK, "Password reset successfully; sign in again", nil)
 }

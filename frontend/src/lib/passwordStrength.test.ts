@@ -15,3 +15,8 @@ test("password feedback encourages longer passwords without requiring character 
   assert.equal(passwordStrength("river stone moon").level, 3);
   assert.equal(passwordStrength("river stone lantern moon").level, 4);
 });
+
+test("eight-character minimum and common patterns", () => {
+  assert.equal(passwordStrength("abcdefg").level, 1);
+  assert.equal(passwordStrength("12345678").level, 1);
+});

@@ -12,14 +12,14 @@ import (
 )
 
 // Append a migration when models/indexes change; never edit an applied version.
-const currentSchemaVersion int64 = 2026120101
+const currentSchemaVersion int64 = 2026120102
 
 type schemaMigration struct {
 	version int64
 	apply   func(*gorm.DB) error
 }
 
-var schemaMigrations = []schemaMigration{{2026100601, adoptBaselineSchema}, {2026100701, addOrderIntents}, {2026120101, addEmailVerification}}
+var schemaMigrations = []schemaMigration{{2026100601, adoptBaselineSchema}, {2026100701, addOrderIntents}, {2026120101, addEmailVerification}, {2026120102, addAuthVersion}}
 
 type migrationReport struct {
 	Version int64
@@ -229,4 +229,8 @@ func addOrderIntents(tx *gorm.DB) error {
 // Existing users retain their original credentials and are not implicitly email verified.
 func addEmailVerification(tx *gorm.DB) error {
 	return tx.Exec("ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified_at timestamptz").Error
+}
+
+func addAuthVersion(tx *gorm.DB) error {
+	return tx.Exec("ALTER TABLE users ADD COLUMN IF NOT EXISTS auth_version bigint NOT NULL DEFAULT 0").Error
 }
