@@ -1,14 +1,14 @@
 package handler
 
 import (
-	"net/http"
-	"errors"
-	"strings"
-	"time"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"github.com/Dhiraj10002/Stock-Simulator/backend/internal/auth/otp"
 	"github.com/redis/go-redis/v9"
+	"net/http"
+	"strings"
+	"time"
 
 	"github.com/Dhiraj10002/Stock-Simulator/backend/internal/auth/dto"
 	"github.com/Dhiraj10002/Stock-Simulator/backend/internal/auth/service"
@@ -90,7 +90,7 @@ func (h *AuthHandler) Login(c *gin.Context) {
 
 	loginResponse, err := h.service.Login(req)
 	if err != nil {
-		response.Error(c, http.StatusUnauthorized, err.Error(), nil)
+		response.Error(c, http.StatusUnauthorized, "Invalid email or password", nil)
 		return
 	}
 
@@ -139,7 +139,6 @@ func (h *AuthHandler) Logout(c *gin.Context) {
 	response.Success(c, http.StatusOK, "Logged out successfully", nil)
 }
 
-
 func (h *AuthHandler) ConfigureEmailOTP(client *redis.Client) error {
 	return h.service.ConfigureEmailOTP(client)
 }
@@ -165,9 +164,9 @@ func (h *AuthHandler) VerifyEmail(c *gin.Context) {
 		return
 	}
 	var req struct {
-		Email string `json:"email" binding:"required,email,max=255"`
+		Email       string `json:"email" binding:"required,email,max=255"`
 		ChallengeID string `json:"challenge_id" binding:"required,len=32"`
-		Code string `json:"code" binding:"required,len=6"`
+		Code        string `json:"code" binding:"required,len=6"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.Error(c, http.StatusBadRequest, "Invalid verification request", nil)
@@ -179,7 +178,6 @@ func (h *AuthHandler) VerifyEmail(c *gin.Context) {
 	}
 	response.Success(c, http.StatusCreated, "Email verified and account created", nil)
 }
-
 
 func (h *AuthHandler) ForgotPassword(c *gin.Context) {
 	if !h.service.EmailOTPEnabled() {
@@ -231,9 +229,9 @@ func (h *AuthHandler) VerifyResetOTP(c *gin.Context) {
 		return
 	}
 	var req struct {
-		Email string `json:"email" binding:"required,email,max=255"`
+		Email       string `json:"email" binding:"required,email,max=255"`
 		ChallengeID string `json:"challenge_id" binding:"required,len=32"`
-		Code string `json:"code" binding:"required,len=6"`
+		Code        string `json:"code" binding:"required,len=6"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.Error(c, http.StatusBadRequest, "Invalid verification request", nil)
@@ -253,7 +251,7 @@ func (h *AuthHandler) ResetPassword(c *gin.Context) {
 		return
 	}
 	var req struct {
-		Token string `json:"reset_token" binding:"required,len=64"`
+		Token    string `json:"reset_token" binding:"required,len=64"`
 		Password string `json:"password" binding:"required,min=8,max=32"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -265,4 +263,13 @@ func (h *AuthHandler) ResetPassword(c *gin.Context) {
 		return
 	}
 	response.Success(c, http.StatusOK, "Password reset successfully; sign in again", nil)
+}
+
+// A resend must never fall through to legacy account creation.
+func (h *AuthHandler) ResendOTP(c *gin.Context) {
+	if !h.service.EmailOTPEnabled() {
+		response.Error(c, http.StatusNotFound, "Endpoint not found", nil)
+		return
+	}
+	h.Register(c)
 }

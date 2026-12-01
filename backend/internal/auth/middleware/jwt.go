@@ -2,11 +2,11 @@ package middleware
 
 import (
 	"context"
-	"net/http"
 	"errors"
 	"github.com/Dhiraj10002/Stock-Simulator/backend/internal/database"
 	"github.com/Dhiraj10002/Stock-Simulator/backend/internal/model"
 	"github.com/google/uuid"
+	"net/http"
 	"strings"
 
 	"github.com/Dhiraj10002/Stock-Simulator/backend/internal/auth/token"

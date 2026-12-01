@@ -13,11 +13,11 @@ import (
 )
 
 type BrevoSender struct {
-	apiKey string
-	from string
-	name string
+	apiKey   string
+	from     string
+	name     string
 	endpoint string
-	client *http.Client
+	client   *http.Client
 }
 
 func NewBrevoSender(apiKey, from, name string) (*BrevoSender, error) {
@@ -41,9 +41,9 @@ func (b *BrevoSender) SendOTP(ctx context.Context, email, purpose, code string) 
 		subject = "Reset your Stock Simulator password"
 	}
 	body, err := json.Marshal(map[string]interface{}{
-		"sender": map[string]string{"name": b.name, "email": b.from},
-		"to": []map[string]string{{"email": email}},
-		"subject": subject,
+		"sender":      map[string]string{"name": b.name, "email": b.from},
+		"to":          []map[string]string{{"email": email}},
+		"subject":     subject,
 		"textContent": fmt.Sprintf("Your Stock Simulator verification code is %s. It expires in 5 minutes. Never share this code. If you did not request it, ignore this email.", code),
 	})
 	if err != nil {

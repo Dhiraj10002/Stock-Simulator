@@ -204,7 +204,7 @@ func Setup(ctx context.Context, cfg *config.Config, opts ...SetupOption) *gin.En
 
 		api.POST("/auth/register", authLimit, auth.Register)
 		api.POST("/auth/verify-email", authLimit, auth.VerifyEmail)
-		api.POST("/auth/resend-otp", authLimit, auth.Register)
+		api.POST("/auth/resend-otp", authLimit, auth.ResendOTP)
 		api.POST("/auth/login", authLimit, auth.Login)
 		api.POST("/auth/refresh", authLimit, auth.Refresh)
 		api.POST("/auth/logout", authLimit, auth.Logout)

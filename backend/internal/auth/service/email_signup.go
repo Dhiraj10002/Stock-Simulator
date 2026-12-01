@@ -18,7 +18,7 @@ import (
 var ErrSignupRejected = errors.New("unable to complete signup; try signing in or use another email")
 
 type pendingSignup struct {
-	Name string
+	Name         string
 	PasswordHash string
 }
 

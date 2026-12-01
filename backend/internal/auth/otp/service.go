@@ -18,12 +18,12 @@ import (
 
 const (
 	Signup = "signup"
-	Reset = "reset"
+	Reset  = "reset"
 )
 
 var (
-	ErrLimited = errors.New("too many verification requests; try again later")
-	ErrInvalid = errors.New("invalid or expired verification code")
+	ErrLimited     = errors.New("too many verification requests; try again later")
+	ErrInvalid     = errors.New("invalid or expired verification code")
 	ErrUnavailable = errors.New("verification temporarily unavailable")
 )
 
@@ -32,7 +32,7 @@ type Sender interface {
 }
 
 type Service struct {
-	redis *redis.Client
+	redis  *redis.Client
 	sender Sender
 	secret []byte
 }
@@ -86,22 +86,22 @@ func (s *Service) challengeKey(purpose, email string) string {
 // The quota is charged even if provider delivery fails, to bound retries.
 var issueScript = redis.NewScript(
 	"local now = redis.call('TIME')\n" +
-	"local t = tonumber(now[1])\n" +
-	"if redis.call('EXISTS', KEYS[2]) == 1 then return 0 end\n" +
-	"if tonumber(redis.call('GET', KEYS[3]) or '0') >= 5 then return 0 end\n" +
-	"if tonumber(redis.call('GET', KEYS[4]) or '0') >= 20 then return 0 end\n" +
-	"redis.call('ZREMRANGEBYSCORE', KEYS[5], '-inf', t - 86400)\n" +
-	"redis.call('ZREMRANGEBYSCORE', KEYS[6], '-inf', t - 86400)\n" +
-	"if redis.call('ZCARD', KEYS[5]) >= 280 then return 0 end\n" +
-	"if ARGV[1] == 'signup' and redis.call('ZCARD', KEYS[6]) >= 220 then return 0 end\n" +
-	"redis.call('SET', KEYS[2], '1', 'EX', 60)\n" +
-	"for i = 3, 4 do if redis.call('INCR', KEYS[i]) == 1 then redis.call('EXPIRE', KEYS[i], 3600) end end\n" +
-	"redis.call('ZADD', KEYS[5], t, ARGV[2]); redis.call('EXPIRE', KEYS[5], 86400)\n" +
-	"if ARGV[1] == 'signup' then redis.call('ZADD', KEYS[6], t, ARGV[2]); redis.call('EXPIRE', KEYS[6], 86400) end\n" +
-	"redis.call('DEL', KEYS[1])\n" +
-	"redis.call('HSET', KEYS[1], 'id', ARGV[2], 'digest', ARGV[3], 'payload', ARGV[4], 'attempts', 0)\n" +
-	"redis.call('EXPIRE', KEYS[1], 300)\n" +
-	"return 1",
+		"local t = tonumber(now[1])\n" +
+		"if redis.call('EXISTS', KEYS[2]) == 1 then return 0 end\n" +
+		"if tonumber(redis.call('GET', KEYS[3]) or '0') >= 5 then return 0 end\n" +
+		"if tonumber(redis.call('GET', KEYS[4]) or '0') >= 20 then return 0 end\n" +
+		"redis.call('ZREMRANGEBYSCORE', KEYS[5], '-inf', t - 86400)\n" +
+		"redis.call('ZREMRANGEBYSCORE', KEYS[6], '-inf', t - 86400)\n" +
+		"if redis.call('ZCARD', KEYS[5]) >= 280 then return 0 end\n" +
+		"if ARGV[1] == 'signup' and redis.call('ZCARD', KEYS[6]) >= 220 then return 0 end\n" +
+		"redis.call('SET', KEYS[2], '1', 'EX', 60)\n" +
+		"for i = 3, 4 do if redis.call('INCR', KEYS[i]) == 1 then redis.call('EXPIRE', KEYS[i], 3600) end end\n" +
+		"redis.call('ZADD', KEYS[5], t, ARGV[2]); redis.call('EXPIRE', KEYS[5], 86400)\n" +
+		"if ARGV[1] == 'signup' then redis.call('ZADD', KEYS[6], t, ARGV[2]); redis.call('EXPIRE', KEYS[6], 86400) end\n" +
+		"redis.call('DEL', KEYS[1])\n" +
+		"redis.call('HSET', KEYS[1], 'id', ARGV[2], 'digest', ARGV[3], 'payload', ARGV[4], 'attempts', 0)\n" +
+		"redis.call('EXPIRE', KEYS[1], 300)\n" +
+		"return 1",
 )
 
 var invalidateScript = redis.NewScript(
@@ -110,11 +110,11 @@ var invalidateScript = redis.NewScript(
 
 var verifyScript = redis.NewScript(
 	"if redis.call('HGET', KEYS[1], 'id') ~= ARGV[1] then return {0, ''} end\n" +
-	"if redis.call('HGET', KEYS[1], 'digest') == ARGV[2] then\n" +
-	"  local payload = redis.call('HGET', KEYS[1], 'payload'); redis.call('DEL', KEYS[1]); return {1, payload}\n" +
-	"end\n" +
-	"if redis.call('HINCRBY', KEYS[1], 'attempts', 1) >= 5 then redis.call('DEL', KEYS[1]) end\n" +
-	"return {0, ''}",
+		"if redis.call('HGET', KEYS[1], 'digest') == ARGV[2] then\n" +
+		"  local payload = redis.call('HGET', KEYS[1], 'payload'); redis.call('DEL', KEYS[1]); return {1, payload}\n" +
+		"end\n" +
+		"if redis.call('HINCRBY', KEYS[1], 'attempts', 1) >= 5 then redis.call('DEL', KEYS[1]) end\n" +
+		"return {0, ''}",
 )
 
 // Issue sends a new OTP and returns an opaque challenge identifier, never the

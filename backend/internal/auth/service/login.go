@@ -4,10 +4,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"strings"
 	"github.com/Dhiraj10002/Stock-Simulator/backend/internal/database"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	"strings"
 
 	"github.com/Dhiraj10002/Stock-Simulator/backend/internal/auth/dto"
 	"github.com/Dhiraj10002/Stock-Simulator/backend/internal/auth/token"

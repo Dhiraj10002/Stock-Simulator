@@ -9,9 +9,9 @@ import (
 )
 
 type Claims struct {
-	UserID    string `json:"user_id"`
-	TokenType string `json:"token_type"`
-	AuthVersion int64 `json:"auth_version,omitempty"`
+	UserID      string `json:"user_id"`
+	TokenType   string `json:"token_type"`
+	AuthVersion int64  `json:"auth_version,omitempty"`
 	jwt.RegisteredClaims
 }
 
@@ -56,8 +56,8 @@ func generate(
 	}
 
 	claims := Claims{
-		UserID:    userID,
-		TokenType: tokenType,
+		UserID:      userID,
+		TokenType:   tokenType,
 		AuthVersion: authVersion,
 		RegisteredClaims: jwt.RegisteredClaims{
 			ID:        jti,

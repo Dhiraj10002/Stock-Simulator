@@ -17,7 +17,7 @@ import (
 )
 
 type resetAccount struct {
-	ID uuid.UUID
+	ID      uuid.UUID
 	Version int64
 }
 
