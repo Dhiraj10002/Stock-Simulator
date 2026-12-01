@@ -48,6 +48,10 @@ export default function AuthModal({
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [challengeID, setChallengeID] = useState("");
+  const [code, setCode] = useState("");
+  const [resendAt, setResendAt] = useState(0);
+  const [clock, setClock] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const { addToast } = useToast();
 
@@ -58,8 +62,17 @@ export default function AuthModal({
     queueMicrotask(() => {
       setMode(initialMode);
       setError(null);
+      setChallengeID("");
+      setCode("");
+      setPassword("");
     });
   }, [initialMode, isOpen]);
+
+  useEffect(() => {
+    if (!isOpen || !challengeID) return;
+    const timer = setInterval(() => setClock(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [isOpen, challengeID]);
 
   // Moving 3D balls background canvas for modal backdrop
   useEffect(() => {
@@ -170,6 +183,41 @@ export default function AuthModal({
   if (!isOpen) return null;
   const apiUrl = "";
 
+  const sendSignup = async (resend = false) => {
+    const res = await sessionFetch(resend ? "/auth/resend-otp" : "/auth/register", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name, email: email.trim().toLowerCase(), password }),
+    });
+    const body = await res.json();
+    if (!res.ok || !body.success) throw new Error(body.message || "Registration failed");
+    if (body.data?.verification_required) {
+      if (typeof body.data.challenge_id !== "string") throw new Error("Invalid verification response");
+      setChallengeID(body.data.challenge_id);
+      setEmail(body.data.email);
+      setCode("");
+      const now = Date.now();
+      setClock(now);
+      setResendAt(now + 60000);
+      return true;
+    }
+    if (resend) throw new Error("Verification is unavailable");
+    return false;
+  };
+
+  const resend = async () => {
+    if (loading || Date.now() < resendAt) return;
+    setLoading(true);
+    setError(null);
+    try {
+      await sendSignup(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to resend code");
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
@@ -180,33 +228,27 @@ export default function AuthModal({
         if (Array.from(password).length < 6) {
           throw new Error("Password must be at least 6 characters");
         }
-        const regRes = await sessionFetch(`${apiUrl}/auth/register`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ name: name || "Trader", email, password }),
-        });
-        const regBody = await regRes.json();
-        if (!regRes.ok || !regBody.success) {
-          let errorMsg = regBody.message || "Registration failed";
-          if (typeof regBody.errors === "string") {
-            if (regBody.errors.includes("Password") && regBody.errors.includes("min")) {
-              errorMsg = "Password must be at least 6 characters";
-            } else if (regBody.errors.includes("Email")) {
-              errorMsg = "Please enter a valid email address";
-            } else {
-              errorMsg = regBody.errors;
-            }
-          }
-          throw new Error(errorMsg);
+        if (challengeID) {
+          const res = await sessionFetch("/auth/verify-email", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ email, challenge_id: challengeID, code }),
+          });
+          const body = await res.json();
+          if (!res.ok || !body.success) throw new Error(body.message || "Verification failed");
+          setChallengeID("");
+          setCode("");
+        } else if (await sendSignup()) {
+          return;
         }
-        // Count successful account creation even if the subsequent login fails.
+        // Count signup only after account creation.
         trackSignup();
       }
 
       const loginRes = await sessionFetch(`${apiUrl}/auth/login`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify({ email: mode === "register" ? email.trim().toLowerCase() : email, password }),
       });
       const loginBody = await loginRes.json();
       if (!loginRes.ok || !loginBody.success) {
@@ -371,9 +413,13 @@ export default function AuthModal({
           <div className="flex p-1 bg-black/40 rounded-xl border border-white/[0.08] mb-5">
             <button
               type="button"
+              disabled={loading}
               onClick={() => {
                 setMode("login");
                 setError(null);
+                setChallengeID("");
+                setCode("");
+                setPassword("");
               }}
               className={`flex-1 py-2 text-xs font-semibold rounded-lg transition-all duration-200 cursor-pointer ${
                 mode === "login"
@@ -385,9 +431,13 @@ export default function AuthModal({
             </button>
             <button
               type="button"
+              disabled={loading}
               onClick={() => {
                 setMode("register");
                 setError(null);
+                setChallengeID("");
+                setCode("");
+                setPassword("");
               }}
               className={`flex-1 py-2 text-xs font-semibold rounded-lg transition-all duration-200 cursor-pointer ${
                 mode === "register"
@@ -409,6 +459,16 @@ export default function AuthModal({
 
           {/* Main Form */}
           <form onSubmit={handleSubmit} className="space-y-3.5">
+            {challengeID ? (
+              <div className="space-y-3">
+                <p className="text-sm font-semibold text-white">Verify your email</p>
+                <p className="text-xs text-slate-400">Enter the six-digit code sent to {email}. It expires after five minutes.</p>
+                <label htmlFor="signup-otp" className="text-xs text-slate-300">Verification code</label>
+                <input id="signup-otp" value={code} onChange={e => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))} required pattern="[0-9]{6}" inputMode="numeric" autoComplete="one-time-code" className="w-full rounded-xl border border-white/10 bg-white/5 p-3 text-center text-lg tracking-widest text-white" />
+                <button type="button" disabled={loading || clock < resendAt} onClick={resend} className="text-xs text-cyan-300 disabled:opacity-50">{clock < resendAt ? `Resend in ${Math.ceil((resendAt - clock) / 1000)}s` : "Resend OTP"}</button>
+                <button type="button" disabled={loading} onClick={() => { setChallengeID(""); setCode(""); setError(null); }} className="ml-4 text-xs text-slate-300">Change details</button>
+              </div>
+            ) : <>
             {mode === "register" && (
               <div>
                 <label className="block text-[11px] font-mono uppercase tracking-wider text-slate-300 mb-1.5 font-medium">
@@ -491,6 +551,7 @@ export default function AuthModal({
             </div>
 
 
+            </>}
             {/* Main CTA Submit Button (Electric Cyan ➔ Royal Sapphire Gradient) */}
             <button
               type="submit"
@@ -509,7 +570,7 @@ export default function AuthModal({
                 <>
                   <ShieldCheck className="w-4 h-4 text-cyan-100" />
                   <span className="drop-shadow-[0_1px_2px_rgba(0,0,0,0.5)]">
-                    {mode === "login" ? "Sign In & Continue" : "Create Account & Continue"}
+                    {challengeID ? "Verify & Continue" : mode === "login" ? "Sign In & Continue" : "Create Account & Continue"}
                   </span>
                 </>
               )}

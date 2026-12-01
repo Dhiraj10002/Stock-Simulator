@@ -28,6 +28,11 @@ type Config struct {
 
 	FrontendProxySecret string
 	JWTSecret           string
+	EmailOTPEnabled     bool
+	BrevoAPIKey         string
+	EmailFromAddress    string
+	EmailFromName       string
+	OTPSecret           string
 	GeminiAPIKey        string
 	GeminiModel         string
 	IndianAPIKey        string
@@ -69,6 +74,11 @@ func Load() (*Config, error) {
 		AuthRateLimitMaxRequests: viper.GetInt("AUTH_RATE_LIMIT_MAX_REQUESTS"),
 
 		JWTSecret:           viper.GetString("JWT_SECRET"),
+		EmailOTPEnabled:     viper.GetBool("EMAIL_OTP_ENABLED"),
+		BrevoAPIKey:         viper.GetString("BREVO_API_KEY"),
+		EmailFromAddress:    viper.GetString("EMAIL_FROM_ADDRESS"),
+		EmailFromName:       viper.GetString("EMAIL_FROM_NAME"),
+		OTPSecret:           viper.GetString("OTP_SECRET"),
 		FrontendProxySecret: viper.GetString("FRONTEND_PROXY_SECRET"),
 		GeminiAPIKey:        viper.GetString("GEMINI_API_KEY"),
 		GeminiModel:         viper.GetString("GEMINI_MODEL"),
@@ -167,6 +177,9 @@ func Load() (*Config, error) {
 		return nil, err
 	}
 
+	if err := cfg.ValidateEmailOTP(); err != nil {
+		return nil, err
+	}
 	return cfg, nil
 }
 

@@ -69,6 +69,9 @@ services:
     env_file:
       - path: ${PRODUCTION_ENV_FILE:-.env}
         required: true
+      # Optional, backend-only OTP credentials. Supply AUTH_ENV_FILE at deployment.
+      - path: ${AUTH_ENV_FILE:-.auth.env}
+        required: false
     environment:
       - APP_ENV=production
       - GIN_MODE=release

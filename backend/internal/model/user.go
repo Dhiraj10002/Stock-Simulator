@@ -13,6 +13,7 @@ type User struct {
 	Name      string    `gorm:"size:100;not null"`
 	Email     string    `gorm:"size:255;uniqueIndex;not null"`
 	Password  string    `gorm:"not null" json:"-"`
+	EmailVerifiedAt *time.Time
 	CreatedAt time.Time
 	UpdatedAt time.Time
 	DeletedAt gorm.DeletedAt `gorm:"index"`

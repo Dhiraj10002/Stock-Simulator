@@ -94,6 +94,9 @@ func Setup(ctx context.Context, cfg *config.Config, opts ...SetupOption) *gin.En
 		market.Service().SetDB(database.GetDB())
 		market.Service().SetInstrumentFinder(newInstrumentFinder(database.GetDB(), cfg.RedisOperationTimeout))
 	}
+	if err := auth.ConfigureEmailOTP(market.Service().Client()); err != nil {
+		panic(err)
+	}
 	accountEvents := accountchanges.Configure(ctx, market.Service().Client())
 	portfolio := portfolioHandler.New(market.Service())
 	orders := sOpts.ordersHandler
@@ -200,6 +203,8 @@ func Setup(ctx context.Context, cfg *config.Config, opts ...SetupOption) *gin.En
 		}
 
 		api.POST("/auth/register", authLimit, auth.Register)
+		api.POST("/auth/verify-email", authLimit, auth.VerifyEmail)
+		api.POST("/auth/resend-otp", authLimit, auth.Register)
 		api.POST("/auth/login", authLimit, auth.Login)
 		api.POST("/auth/refresh", authLimit, auth.Refresh)
 		api.POST("/auth/logout", authLimit, auth.Logout)

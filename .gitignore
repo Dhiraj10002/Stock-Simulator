@@ -57,3 +57,6 @@ artifacts/
 # Local experiments and duplicate planning drafts
 /scratch/
 /STOCK_SIMULATOR_PLAN (1).md
+
+# Backend-only email credentials
+.auth.env
