@@ -211,6 +211,8 @@ func Setup(ctx context.Context, cfg *config.Config, opts ...SetupOption) *gin.En
 		api.POST("/auth/forgot-password", authLimit, auth.ForgotPassword)
 		api.POST("/auth/verify-reset-otp", authLimit, auth.VerifyResetOTP)
 		api.POST("/auth/reset-password", authLimit, auth.ResetPassword)
+		api.POST("/auth/enroll-email", authLimit, auth.BeginEnrollment)
+		api.POST("/auth/verify-enrollment", authLimit, auth.VerifyEnrollment)
 		api.GET("/auth/me", authMiddleware.Authenticate(cfg.JWTSecret, authMiddleware.CheckAccountVersion), auth.Me)
 
 		protected := api.Group("", authMiddleware.Authenticate(cfg.JWTSecret, authMiddleware.CheckAccountVersion))

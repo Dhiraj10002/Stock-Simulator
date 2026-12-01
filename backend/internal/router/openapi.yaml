@@ -192,6 +192,56 @@ paths:
         '503':
           description: Service temporarily unavailable
 
+  /auth/enroll-email:
+    post:
+      summary: Existing account verification challenge
+      tags: [Authentication]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email:
+                  type: string
+                password:
+                  type: string
+      responses:
+        '202':
+          description: Existing account verification challenge
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '429':
+          description: Too many requests
+
+  /auth/verify-enrollment:
+    post:
+      summary: Existing email verified
+      tags: [Authentication]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, challenge_id, code]
+              properties:
+                email:
+                  type: string
+                challenge_id:
+                  type: string
+                code:
+                  type: string
+      responses:
+        '200':
+          description: Existing email verified
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '429':
+          description: Too many requests
+
   /auth/login:
     post:
       summary: User Login

@@ -19,6 +19,7 @@ import (
 const (
 	Signup = "signup"
 	Reset  = "reset"
+	Enroll = "enroll"
 )
 
 var (
@@ -70,7 +71,7 @@ func (s *Service) digest(parts ...string) string {
 }
 
 func validPurpose(purpose string) bool {
-	return purpose == Signup || purpose == Reset
+	return purpose == Signup || purpose == Reset || purpose == Enroll
 }
 
 func normalizeEmail(email string) string {
@@ -93,11 +94,11 @@ var issueScript = redis.NewScript(
 		"redis.call('ZREMRANGEBYSCORE', KEYS[5], '-inf', t - 86400)\n" +
 		"redis.call('ZREMRANGEBYSCORE', KEYS[6], '-inf', t - 86400)\n" +
 		"if redis.call('ZCARD', KEYS[5]) >= 280 then return 0 end\n" +
-		"if ARGV[1] == 'signup' and redis.call('ZCARD', KEYS[6]) >= 220 then return 0 end\n" +
+		"if ARGV[1] ~= 'reset' and redis.call('ZCARD', KEYS[6]) >= 220 then return 0 end\n" +
 		"redis.call('SET', KEYS[2], '1', 'EX', 60)\n" +
 		"for i = 3, 4 do if redis.call('INCR', KEYS[i]) == 1 then redis.call('EXPIRE', KEYS[i], 3600) end end\n" +
 		"redis.call('ZADD', KEYS[5], t, ARGV[2]); redis.call('EXPIRE', KEYS[5], 86400)\n" +
-		"if ARGV[1] == 'signup' then redis.call('ZADD', KEYS[6], t, ARGV[2]); redis.call('EXPIRE', KEYS[6], 86400) end\n" +
+		"if ARGV[1] ~= 'reset' then redis.call('ZADD', KEYS[6], t, ARGV[2]); redis.call('EXPIRE', KEYS[6], 86400) end\n" +
 		"redis.call('DEL', KEYS[1])\n" +
 		"redis.call('HSET', KEYS[1], 'id', ARGV[2], 'digest', ARGV[3], 'payload', ARGV[4], 'attempts', 0)\n" +
 		"redis.call('EXPIRE', KEYS[1], 300)\n" +

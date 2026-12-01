@@ -48,7 +48,7 @@ export default function AuthModal({
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [recovery, setRecovery] = useState<"" | "email" | "code" | "password">("");
+  const [recovery, setRecovery] = useState<"" | "email" | "code" | "password" | "enroll" | "enroll-code">("");
   const [resetToken, setResetToken] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [challengeID, setChallengeID] = useState("");
@@ -225,6 +225,18 @@ export default function AuthModal({
     setResendAt(now + 60000);
   };
 
+  const requestEnrollment = async () => {
+    const res = await sessionFetch("/auth/enroll-email", { method: "POST", body: JSON.stringify({ email, password }) });
+    const body = await res.json();
+    if (!res.ok || !body.success || typeof body.data?.challenge_id !== "string") throw new Error(body.message || "Verification unavailable");
+    setChallengeID(body.data.challenge_id);
+    setCode("");
+    setRecovery("enroll-code");
+    const now = Date.now();
+    setClock(now);
+    setResendAt(now + 60000);
+  };
+
   const resetFlow = () => {
     setRecovery("");
     setResetToken("");
@@ -241,6 +253,7 @@ export default function AuthModal({
     setError(null);
     try {
       if (recovery === "code") await requestReset();
+      else if (recovery === "enroll-code") await requestEnrollment();
       else await sendSignup(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to resend code");
@@ -255,6 +268,20 @@ export default function AuthModal({
     setError(null);
 
     try {
+      if (recovery === "enroll") {
+        await requestEnrollment();
+        return;
+      }
+      if (recovery === "enroll-code") {
+        const res = await sessionFetch("/auth/verify-enrollment", { method: "POST",
+          body: JSON.stringify({ email, challenge_id: challengeID, code }) });
+        const body = await res.json();
+        if (!res.ok || !body.success) throw new Error(body.message || "Verification failed");
+        resetFlow();
+        setMode("login");
+        addToast("Email verified", "You can now recover your account by email. Sign in to continue.", "success");
+        return;
+      }
       if (recovery === "email") {
         await requestReset();
         return;
@@ -297,6 +324,7 @@ export default function AuthModal({
           if (!res.ok || !body.success) throw new Error(body.message || "Verification failed");
           setChallengeID("");
           setCode("");
+          setMode("login");
         } else if (await sendSignup()) {
           return;
         }
@@ -533,14 +561,15 @@ export default function AuthModal({
               </div>
             ) : challengeID ? (
               <div className="space-y-3">
-                <p className="text-sm font-semibold text-white">{recovery ? "Verify reset code" : "Verify your email"}</p>
-                <p className="text-xs text-slate-400">{recovery ? "If eligible, a code was sent to " : "Enter the six-digit code sent to "}{email}. It expires after five minutes.</p>
+                <p className="text-sm font-semibold text-white">{recovery === "code" ? "Verify reset code" : "Verify your email"}</p>
+                <p className="text-xs text-slate-400">{recovery === "code" ? "If eligible, a code was sent to " : "Enter the six-digit code sent to "}{email}. It expires after five minutes.</p>
                 <label htmlFor="signup-otp" className="text-xs text-slate-300">Verification code</label>
                 <input id="signup-otp" value={code} onChange={e => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))} required pattern="[0-9]{6}" inputMode="numeric" autoComplete="one-time-code" className="w-full rounded-xl border border-white/10 bg-white/5 p-3 text-center text-lg tracking-widest text-white" />
                 <button type="button" disabled={loading || clock < resendAt} onClick={resend} className="text-xs text-cyan-300 disabled:opacity-50">{clock < resendAt ? `Resend in ${Math.ceil((resendAt - clock) / 1000)}s` : "Resend OTP"}</button>
-                <button type="button" disabled={loading} onClick={() => { setChallengeID(""); setCode(""); setError(null); if (recovery) setRecovery("email"); }} className="ml-4 text-xs text-slate-300">Change details</button>
+                <button type="button" disabled={loading} onClick={() => { setChallengeID(""); setCode(""); setError(null); if (recovery === "code") setRecovery("email"); else if (recovery === "enroll-code") setRecovery("enroll"); }} className="ml-4 text-xs text-slate-300">Change details</button>
               </div>
             ) : <>
+            {recovery === "enroll" && <p className="text-xs text-slate-300">Verify your existing account using your current email and password. This does not create a new account.</p>}
             {mode === "register" && (
               <div>
                 <label className="block text-[11px] font-mono uppercase tracking-wider text-slate-300 mb-1.5 font-medium">
@@ -613,7 +642,7 @@ export default function AuthModal({
             </div>
 
 
-            {mode === "login" && <button type="button" disabled={loading} onClick={() => { resetFlow(); setRecovery("email"); }} className="text-xs text-cyan-300">Forgot password?</button>}
+            {mode === "login" && (recovery === "enroll" ? <button type="button" disabled={loading} onClick={resetFlow} className="text-xs text-cyan-300">Back to login</button> : <div className="flex flex-wrap justify-between gap-2"><button type="button" disabled={loading} onClick={() => { resetFlow(); setRecovery("email"); }} className="text-xs text-cyan-300">Forgot password?</button><button type="button" disabled={loading} onClick={() => { resetFlow(); setRecovery("enroll"); }} className="text-xs text-cyan-300">Verify existing email</button></div>)}
             </>}
             {/* Main CTA Submit Button (Electric Cyan ➔ Royal Sapphire Gradient) */}
             <button
@@ -633,7 +662,7 @@ export default function AuthModal({
                 <>
                   <ShieldCheck className="w-4 h-4 text-cyan-100" />
                   <span className="drop-shadow-[0_1px_2px_rgba(0,0,0,0.5)]">
-                    {recovery === "email" ? "Send OTP" : recovery === "password" ? "Reset Password" : challengeID ? "Verify & Continue" : mode === "login" ? "Sign In & Continue" : "Create Account & Continue"}
+                    {recovery === "email" || recovery === "enroll" ? "Send OTP" : recovery === "password" ? "Reset Password" : challengeID ? "Verify & Continue" : mode === "login" ? "Sign In & Continue" : "Create Account & Continue"}
                   </span>
                 </>
               )}

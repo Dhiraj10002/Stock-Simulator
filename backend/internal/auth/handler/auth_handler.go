@@ -88,6 +88,10 @@ func (h *AuthHandler) Login(c *gin.Context) {
 		return
 	}
 
+	if err := h.service.LimitCredentials(c.Request.Context(), req.Email, authClientIP(c)); err != nil {
+		signupOTPError(c, err)
+		return
+	}
 	loginResponse, err := h.service.Login(req)
 	if err != nil {
 		response.Error(c, http.StatusUnauthorized, "Invalid email or password", nil)
@@ -272,4 +276,55 @@ func (h *AuthHandler) ResendOTP(c *gin.Context) {
 		return
 	}
 	h.Register(c)
+}
+
+
+func authClientIP(c *gin.Context) string {
+	if ip := c.GetString("frontend_client_ip"); ip != "" {
+		return ip
+	}
+	return c.ClientIP()
+}
+
+func (h *AuthHandler) BeginEnrollment(c *gin.Context) {
+	if !h.service.EmailOTPEnabled() {
+		response.Error(c, http.StatusNotFound, "Endpoint not found", nil)
+		return
+	}
+	var req dto.LoginRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.Error(c, http.StatusBadRequest, "Invalid email or password", nil)
+		return
+	}
+	id, err := h.service.BeginEnrollment(c.Request.Context(), req, authClientIP(c))
+	if errors.Is(err, otp.ErrInvalid) {
+		response.Error(c, http.StatusBadRequest, "Unable to verify existing account credentials", nil)
+		return
+	}
+	if err != nil {
+		signupOTPError(c, err)
+		return
+	}
+	response.Success(c, http.StatusAccepted, "Verification code sent", gin.H{"challenge_id": id, "expires_in": 300, "resend_after": 60})
+}
+
+func (h *AuthHandler) VerifyEnrollment(c *gin.Context) {
+	if !h.service.EmailOTPEnabled() {
+		response.Error(c, http.StatusNotFound, "Endpoint not found", nil)
+		return
+	}
+	var req struct {
+		Email       string `json:"email" binding:"required,email,max=255"`
+		ChallengeID string `json:"challenge_id" binding:"required,len=32"`
+		Code        string `json:"code" binding:"required,len=6"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.Error(c, http.StatusBadRequest, "Invalid verification request", nil)
+		return
+	}
+	if err := h.service.VerifyEnrollment(c.Request.Context(), req.Email, req.ChallengeID, req.Code); err != nil {
+		signupOTPError(c, err)
+		return
+	}
+	response.Success(c, http.StatusOK, "Email verified; sign in to your account", nil)
 }

@@ -75,7 +75,7 @@ test("OTP endpoints are public POST only and retain same-origin checks", async (
    assert.equal(new Headers(init?.headers).get("Authorization"), null);
    return Response.json({ success: true, data: { challenge_id: "test" } }, { status: 202 });
   };
-  for (const path of ["auth/verify-email", "auth/resend-otp", "auth/forgot-password", "auth/verify-reset-otp", "auth/reset-password"]) {
+  for (const path of ["auth/verify-email", "auth/resend-otp", "auth/forgot-password", "auth/verify-reset-otp", "auth/reset-password", "auth/enroll-email", "auth/verify-enrollment"]) {
    const result = await POST(request(path), ctx(path));
    assert.equal(result.status, 202);
    assert.match(result.headers.get("cache-control")!, /no-store/);
