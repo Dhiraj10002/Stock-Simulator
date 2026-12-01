@@ -2,6 +2,7 @@
 import { BrandMark } from "@/components/brand/BrandLogo";
 import { sessionFetch } from "@/lib/api";
 import { trackSignup } from "@/lib/growth-analytics";
+import { passwordStrength } from "@/lib/passwordStrength";
 
 import React, { useState, useEffect, useRef } from "react";
 import {
@@ -475,9 +476,17 @@ export default function AuthModal({
                 </button>
               </div>
               {mode === "register" && (
-                <p className="mt-1 text-[10px] text-slate-400 font-mono">
-                  Must be at least 6 characters
-                </p>
+                <div className="mt-2 space-y-1" aria-live="polite">
+                  <div className="flex gap-1" aria-hidden="true">
+                    {[1, 2, 3, 4].map((segment) => {
+                      const { level } = passwordStrength(password);
+                      const color = ["bg-slate-700", "bg-rose-400", "bg-amber-400", "bg-lime-400", "bg-emerald-400"][level];
+                      return <span key={segment} className={`h-1 flex-1 rounded-full ${segment <= level ? color : "bg-slate-700"}`} />;
+                    })}
+                  </div>
+                  <p className="text-[10px] text-slate-300">{passwordStrength(password).label} · Minimum 6 characters; 15+ recommended</p>
+                  <p className="text-[10px] text-slate-400">Use a long, unique password and avoid common phrases.</p>
+                </div>
               )}
             </div>
 

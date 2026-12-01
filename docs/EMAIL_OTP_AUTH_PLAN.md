@@ -4,7 +4,7 @@ Approved scope: email verification on signup, email OTP password recovery, passw
 
 ## Status
 
-The OTP package and Brevo HTTPS sender are groundwork only. They are not wired to live routes. Do not deploy this branch as a completed auth upgrade.
+The OTP package and Brevo HTTPS sender are groundwork only. Signup now accepts six characters on this branch and has a preliminary local length/pattern strength meter; zxcvbn-ts and backend denylist are still pending. They are not wired to live routes. Do not deploy this branch as a completed auth upgrade.
 
 ## Setup (no paid services)
 - Create a Brevo Free account (300 emails/day), authenticate stock-simulator.in in DNS and verify noreply@stock-simulator.in.
