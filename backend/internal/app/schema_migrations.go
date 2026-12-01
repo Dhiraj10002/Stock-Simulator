@@ -228,9 +228,23 @@ func addOrderIntents(tx *gorm.DB) error {
 
 // Existing users retain their original credentials and are not implicitly email verified.
 func addEmailVerification(tx *gorm.DB) error {
+	var present bool
+	if err := tx.Raw("SELECT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('users') AND attname = 'email_verified_at' AND NOT attisdropped)").Scan(&present).Error; err != nil {
+		return err
+	}
+	if present {
+		return nil
+	}
 	return tx.Exec("ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified_at timestamptz").Error
 }
 
 func addAuthVersion(tx *gorm.DB) error {
+	var present bool
+	if err := tx.Raw("SELECT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('users') AND attname = 'auth_version' AND NOT attisdropped)").Scan(&present).Error; err != nil {
+		return err
+	}
+	if present {
+		return nil
+	}
 	return tx.Exec("ALTER TABLE users ADD COLUMN IF NOT EXISTS auth_version bigint NOT NULL DEFAULT 0").Error
 }

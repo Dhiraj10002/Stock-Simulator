@@ -43,3 +43,6 @@ The OTP package and Brevo HTTPS sender are groundwork only. Signup now accepts e
 - Added disposable Redis/PostgreSQL account lifecycle, legacy enrollment, single-use OTP/grant and session-revocation tests. No real email is sent by these tests.
 - Current implementation still uses a simple local strength estimate; external library integration is deferred to avoid unverified dependency/lockfile changes. No full security assurance is implied. Eight-character minimum is weaker than current password-only recommendations; keep longer passwords encouraged.
 - Deployment stays blocked until all CI checks and manual browser/staging tests pass. The Oracle secret file remains untouched. Set AUTH_ENV_FILE and EMAIL_OTP_ENABLED only in a separate approved release procedure.
+
+## CI regression fixes
+The intermediate frontend quality gate and standalone runtime smoke passed. Backend CI found redundant migration DDL during ledger adoption and DB-free synthetic JWT fixtures rejected by the new account check; gateway smoke also used a synthetic account. Migration now checks catalog before DDL, the DB-free test injects an explicit test verifier, and real gateway smoke seeds its own disposable PostgreSQL account. Production continues to require the authoritative version check. Latest CI must independently validate these fixes.
