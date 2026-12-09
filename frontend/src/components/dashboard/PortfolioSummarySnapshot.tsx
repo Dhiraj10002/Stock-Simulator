@@ -54,6 +54,7 @@ export default function PortfolioSummarySnapshot({
   const returnPercent =
     investedPaise > 0 && unrealizedPnlPaise !== undefined ? (unrealizedPnlPaise / investedPaise) * 100 : undefined;
   const isProfit = (unrealizedPnlPaise ?? 0) >= 0;
+  const isRealizedProfit = (realizedPnlPaise ?? 0) >= 0;
   const isTotalProfit = (totalNetPnlPaise ?? 0) >= 0;
 
   const positionsCount = portfolio?.positions?.length ?? 0;
@@ -229,7 +230,7 @@ export default function PortfolioSummarySnapshot({
           </div>
         </div>
 
-        {/* Total Net P&L (Realized + Unrealized) */}
+        {/* Realized P&L and Net Lifetime P&L */}
         <div className="p-3.5 rounded-xl bg-slate-50/70 dark:bg-slate-950/40 border border-slate-100 dark:border-slate-800/60 space-y-1">
           <div className="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wide flex items-center justify-between">
             <span>Total Realized P&L</span>
@@ -239,7 +240,7 @@ export default function PortfolioSummarySnapshot({
           </div>
           <div
             className={`text-lg font-black font-tabular ${
-              isTotalProfit ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"
+              isRealizedProfit ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"
             }`}
           >
             {portfolio?.realized_pnl_paise !== undefined && portfolio.realized_pnl_paise > 0 ? "+" : ""}
