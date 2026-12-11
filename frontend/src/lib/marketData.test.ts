@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { aggregateCandles, historyRequest, quoteLabel } from "./marketData";
+import { aggregateCandles, historyRequest, quoteLabel, hasFreshMarketPreview, isRecentOrderPreview } from "./marketData";
 
 test("missing stream is not proof of synthetic history", () => {
   assert.equal(quoteLabel(undefined), "UNAVAILABLE");
@@ -24,4 +24,25 @@ test("five-minute aggregation respects session anchor and preserves OHLC and vol
   assert.equal(result[0].high_paise, 111);
   assert.equal(result[0].close_paise, 106);
   assert.equal(result[0].volume, 20);
+});
+
+test("market preview requires a positive real quote with a valid exchange timestamp", () => {
+  const now = Date.parse("2026-12-11T07:20:00Z");
+  const preview = { quote_source: "angelone_live", quote_updated_at: new Date(now - 1000).toISOString(), estimated_price_paise: 21681 };
+  assert.equal(hasFreshMarketPreview(preview, now), true);
+  assert.equal(hasFreshMarketPreview(undefined, now), false);
+  assert.equal(hasFreshMarketPreview({ ...preview, quote_source: "synthetic_gbm" }, now), false);
+  assert.equal(hasFreshMarketPreview({ ...preview, quote_updated_at: undefined }, now), false);
+  assert.equal(hasFreshMarketPreview({ ...preview, quote_updated_at: "invalid" }, now), false);
+  assert.equal(hasFreshMarketPreview({ ...preview, quote_updated_at: new Date(now - 120001).toISOString() }, now), false);
+  assert.equal(hasFreshMarketPreview({ ...preview, quote_updated_at: new Date(now + 5001).toISOString() }, now), false);
+  for (const estimated_price_paise of [0, -1, NaN, Infinity, 1.5])
+    assert.equal(hasFreshMarketPreview({ ...preview, estimated_price_paise }, now), false);
+});
+test("successful preview remains usable during polling only for a bounded period", () => {
+  const now = 200000;
+  assert.equal(isRecentOrderPreview(now - 5000, now), true);
+  assert.equal(isRecentOrderPreview(now - 15001, now), false);
+  assert.equal(isRecentOrderPreview(0, now), false);
+  assert.equal(isRecentOrderPreview(now + 5001, now), false);
 });
