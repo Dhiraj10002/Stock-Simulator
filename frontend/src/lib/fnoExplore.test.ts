@@ -230,3 +230,15 @@ test("derivative summary excludes cash intraday and never reports partial PnL as
   );
   assert.equal(derivativePnl([]), 0);
 });
+
+test("display REST failure cannot invalidate an independently fresh live stream quote", () => {
+  const stream = quote("SWIGGY-EQ");
+  const rest = { ...stream, updated_at: new Date(Date.now() - 180000).toISOString(), is_quote_stale: true };
+  assert.equal(displayQuote(rest, stream, true), stream);
+  assert.equal(displayQuote(undefined, stream, true), stream);
+  assert.equal(displayQuote({ ...stream, is_quote_stale: true }, stream, true), stream);
+  assert.equal(displayQuote({ ...rest, updated_at: "invalid" }, stream, true), stream);
+  assert.equal(displayQuote(rest, undefined, true)?.is_quote_stale, true);
+  assert.equal(displayQuote(undefined, rest, true)?.is_quote_stale, true);
+  assert.equal(displayQuote(undefined, { ...stream, source: "synthetic_gbm" }, true)?.is_quote_stale, true);
+});
