@@ -78,7 +78,7 @@ import { useAccountWallet } from "@/hooks/useAccountWallet";
 import { useToast } from "@/components/ui/ToastProvider";
 import { formatPaise } from "@/lib/format";
 import { aggregateCandles, historyRequest, quoteLabel, hasFreshMarketPreview, isRecentOrderPreview } from "@/lib/marketData";
-import { displayQuote } from "@/lib/fnoExplore";
+import { displayStockQuote } from "@/lib/fnoExplore";
 import { nativeCandles } from "@/lib/fnoStockOverview";
 import { useOrderPreview } from "@/hooks/useOrderPreview";
 import { strategyJournalKey } from "@/lib/strategyExecution";
@@ -237,7 +237,7 @@ function StockDesk({ symbol, token }: { symbol: string; token: string }) {
     status.feed_provider === "angel_one" &&
     status.feed_state === "LIVE" &&
     !status.is_synthetic;
-  const chosen = displayQuote(
+  const chosen = displayStockQuote(
     quoteQuery.data,
     wsQuote || undefined,
     quoteQuery.isError,

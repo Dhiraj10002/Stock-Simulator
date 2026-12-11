@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   derivativePnl,
   displayQuote,
+  displayStockQuote,
   isDerivativePosition,
   futuresExpiry,
   parseFuturesCatalog,
@@ -234,11 +235,21 @@ test("derivative summary excludes cash intraday and never reports partial PnL as
 test("display REST failure cannot invalidate an independently fresh live stream quote", () => {
   const stream = quote("SWIGGY-EQ");
   const rest = { ...stream, updated_at: new Date(Date.now() - 180000).toISOString(), is_quote_stale: true };
-  assert.equal(displayQuote(rest, stream, true), stream);
-  assert.equal(displayQuote(undefined, stream, true), stream);
-  assert.equal(displayQuote({ ...stream, is_quote_stale: true }, stream, true), stream);
-  assert.equal(displayQuote({ ...rest, updated_at: "invalid" }, stream, true), stream);
-  assert.equal(displayQuote(rest, undefined, true)?.is_quote_stale, true);
-  assert.equal(displayQuote(undefined, rest, true)?.is_quote_stale, true);
-  assert.equal(displayQuote(undefined, { ...stream, source: "synthetic_gbm" }, true)?.is_quote_stale, true);
+  assert.equal(displayStockQuote(rest, stream, true), stream);
+  assert.equal(displayStockQuote(undefined, stream, true), stream);
+  assert.equal(displayStockQuote({ ...stream, is_quote_stale: true }, stream, true), stream);
+  assert.equal(displayStockQuote({ ...rest, updated_at: "invalid" }, stream, true), stream);
+  assert.equal(displayStockQuote(rest, undefined, true)?.is_quote_stale, true);
+  assert.equal(displayStockQuote(undefined, rest, true)?.is_quote_stale, true);
+  assert.equal(displayStockQuote(undefined, { ...stream, source: "synthetic_gbm" }, true)?.is_quote_stale, true);
+});
+
+test("F&O display retains the existing fail-closed behavior on REST errors", () => {
+  const rest = quote("BANKNIFTY27OCT2099FUT");
+  const stream = { ...rest, price_paise: 211500, updated_at: new Date(Date.now() + 100).toISOString() };
+  const displayed = displayQuote(rest, stream, true);
+  assert.equal(displayed?.price_paise, 211500);
+  assert.equal(displayed?.is_quote_stale, true);
+  assert.equal(displayQuote(rest, stream)?.is_quote_stale, undefined);
+  assert.equal(displayQuote(undefined, stream, true)?.is_quote_stale, true);
 });
