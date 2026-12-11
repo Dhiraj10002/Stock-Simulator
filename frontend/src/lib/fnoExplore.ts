@@ -10,6 +10,28 @@ export function displayQuote(
   stream?: Quote,
   failed = false,
 ): Quote | undefined {
+  const quote =
+    stream &&
+    (!rest || Date.parse(stream.updated_at) > Date.parse(rest.updated_at))
+      ? stream
+      : rest;
+  if (
+    !quote ||
+    !Number.isFinite(quote.price_paise) ||
+    quoteLabel(quote) === "UNAVAILABLE"
+  )
+    return undefined;
+  return failed ? { ...quote, is_quote_stale: true } : quote;
+}
+
+// Stock details alone can use an independently fresh stream when display REST
+// fails: its market-order ticket separately validates the backend preview.
+// Other consumers retain the established fail-closed REST failure contract.
+export function displayStockQuote(
+  rest?: Quote,
+  stream?: Quote,
+  failed = false,
+): Quote | undefined {
   const now = Date.now();
   const valid = (quote?: Quote): quote is Quote =>
     !!quote && Number.isSafeInteger(quote.price_paise) &&
