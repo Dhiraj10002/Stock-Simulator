@@ -21,5 +21,7 @@ export function useOrderPreview(request: {symbol: string; side: string; type: st
     enabled: enabled && !!token && !!request.symbol && request.quantity > 0,
     refetchInterval: 5000, retry: false,
   });
-  return {...query, data: !query.isError && !query.isFetching ? query.data : undefined};
+  // Keep the successful response for this exact request while polling. The ticket
+  // bounds its age and still blocks on refresh errors.
+  return {...query, data: !query.isError ? query.data : undefined};
 }
