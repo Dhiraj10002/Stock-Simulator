@@ -888,8 +888,7 @@ function StockDesk({ symbol, token }: { symbol: string; token: string }) {
                     disabled={!validQuantity}
                     onChange={(e) => setConfirmation(e.target.checked)}
                   />
-                  Confirm {side} {validQuantity ? quantity : "—"} {symbol.replace(/-EQ$/, "")} as a{" "}
-                  {product.toLowerCase()} paper order.
+                  {product === "DELIVERY" ? "Confirm as a delivery paper order." : "Confirm as an intraday paper order."}
                 </label>
               </fieldset>
               <div className="mt-4 rounded-xl bg-slate-50 p-3 text-xs dark:bg-slate-950">
@@ -1001,19 +1000,15 @@ function StockDesk({ symbol, token }: { symbol: string; token: string }) {
         </div>
         <div className="flex items-center gap-2 flex-1 max-w-[240px]">
           <button
-            onClick={() => {
-              setSide("BUY");
-              document.getElementById("stock-order")?.scrollIntoView({ behavior: "smooth" });
-            }}
+            onClick={() => beginSide("BUY")}
+            disabled={submitted}
             className="flex-1 py-2 px-3 rounded-xl bg-cyan-600 active:bg-cyan-700 text-white font-black text-xs shadow-md shadow-cyan-600/20 text-center transition-transform active:scale-95 cursor-pointer"
           >
             BUY
           </button>
           <button
-            onClick={() => {
-              setSide("SELL");
-              document.getElementById("stock-order")?.scrollIntoView({ behavior: "smooth" });
-            }}
+            onClick={() => beginSide("SELL")}
+            disabled={submitted}
             className="flex-1 py-2 px-3 rounded-xl bg-rose-600 active:bg-rose-700 text-white font-black text-xs shadow-md shadow-rose-600/20 text-center transition-transform active:scale-95 cursor-pointer"
           >
             SELL
