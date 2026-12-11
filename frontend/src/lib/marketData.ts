@@ -8,6 +8,22 @@ export function quoteLabel(quote?: Quote | null, now = Date.now()) {
   if (quote.is_quote_stale || now - timestamp > 120_000) return "LAST AVAILABLE";
   return quote.source === "angelone_live" ? "LIVE" : "SIMULATED";
 }
+// The preview is server-derived, but may intentionally contain a cached estimate.
+export function hasFreshMarketPreview(
+  preview: { quote_source?: string; quote_updated_at?: string; estimated_price_paise: number } | undefined,
+  now = Date.now(),
+): boolean {
+  if (!preview || preview.quote_source !== "angelone_live" ||
+      !Number.isSafeInteger(preview.estimated_price_paise) || preview.estimated_price_paise <= 0) return false;
+  const timestamp = Date.parse(preview.quote_updated_at || "");
+  return Number.isFinite(timestamp) && timestamp <= now + 5000 && now - timestamp <= 120_000;
+}
+
+// Keep a successful estimate visible during background polling, not indefinitely.
+export function isRecentOrderPreview(updatedAt: number, now = Date.now()): boolean {
+  return Number.isFinite(updatedAt) && updatedAt > 0 && updatedAt <= now + 5000 && now - updatedAt <= 15_000;
+}
+
 export function historyRequest(_timeframe?: string) {
   // The native archive is one-minute data; larger intraday bars aggregate locally.
   void _timeframe;

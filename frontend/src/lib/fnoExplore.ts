@@ -10,18 +10,26 @@ export function displayQuote(
   stream?: Quote,
   failed = false,
 ): Quote | undefined {
-  const quote =
-    stream &&
-    (!rest || Date.parse(stream.updated_at) > Date.parse(rest.updated_at))
-      ? stream
-      : rest;
-  if (
-    !quote ||
-    !Number.isFinite(quote.price_paise) ||
-    quoteLabel(quote) === "UNAVAILABLE"
-  )
-    return undefined;
-  return failed ? { ...quote, is_quote_stale: true } : quote;
+  const now = Date.now();
+  const valid = (quote?: Quote): quote is Quote =>
+    !!quote && Number.isSafeInteger(quote.price_paise) &&
+    quoteLabel(quote, now) !== "UNAVAILABLE";
+  const restQuote = valid(rest) ? rest : undefined;
+  const streamQuote = valid(stream) ? stream : undefined;
+  const freshStream = streamQuote && quoteLabel(streamQuote, now) === "LIVE";
+  const useStream = streamQuote && (
+    !restQuote ||
+    Date.parse(streamQuote.updated_at) > Date.parse(restQuote.updated_at) ||
+    (Date.parse(streamQuote.updated_at) === Date.parse(restQuote.updated_at) &&
+      freshStream && (failed || quoteLabel(restQuote, now) !== "LIVE"))
+  );
+  const quote = useStream ? streamQuote : restQuote;
+  if (!quote) return undefined;
+  // A failed HTTP request is not evidence that an independently fresh
+  // WebSocket quote is stale. Retained REST-only data still fails closed.
+  return failed && !(useStream && freshStream)
+    ? { ...quote, is_quote_stale: true }
+    : quote;
 }
 
 // Exchange expiry is 15:30 IST, independent of the browser's timezone.

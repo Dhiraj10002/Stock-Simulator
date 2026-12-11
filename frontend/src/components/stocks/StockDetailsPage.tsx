@@ -77,7 +77,7 @@ import { useAuthToken } from "@/hooks/useAuthToken";
 import { useAccountWallet } from "@/hooks/useAccountWallet";
 import { useToast } from "@/components/ui/ToastProvider";
 import { formatPaise } from "@/lib/format";
-import { aggregateCandles, historyRequest, quoteLabel } from "@/lib/marketData";
+import { aggregateCandles, historyRequest, quoteLabel, hasFreshMarketPreview, isRecentOrderPreview } from "@/lib/marketData";
 import { displayQuote } from "@/lib/fnoExplore";
 import { nativeCandles } from "@/lib/fnoStockOverview";
 import { useOrderPreview } from "@/hooks/useOrderPreview";
@@ -360,11 +360,19 @@ function StockDesk({ symbol, token }: { symbol: string; token: string }) {
     order,
     !!canonical && sessionLive && validQuantity && validPrice && !submitted,
   );
+  const recentPreview = isRecentOrderPreview(preview.dataUpdatedAt, now)
+    ? preview.data
+    : undefined;
+  // Market orders use the server's execution-price estimate, not the separate
+  // chart/depth quote. Limit orders retain the existing live-display guard.
+  const freshOrderQuote = type === "MARKET"
+    ? hasFreshMarketPreview(recentPreview, now)
+    : quoteLabel(quote, now) === "LIVE";
   const canOrder =
     !!token &&
     sessionLive &&
-    quoteLabel(quote, now) === "LIVE" &&
-    preview.data?.sufficient_funds === true &&
+    freshOrderQuote &&
+    recentPreview?.sufficient_funds === true &&
     validQuantity &&
     validPrice &&
     !submitting &&
@@ -372,7 +380,11 @@ function StockDesk({ symbol, token }: { symbol: string; token: string }) {
     inst?.active === true &&
     inst.is_tradable === true;
   const placeOrder = async () => {
-    if (!canOrder || !confirmation || postStarted.current) return;
+    const clickedAt = Date.now();
+    if (!canOrder || !confirmation || postStarted.current ||
+      !isRecentOrderPreview(preview.dataUpdatedAt, clickedAt) ||
+      !(type === "MARKET" ? hasFreshMarketPreview(recentPreview, clickedAt) : quoteLabel(quote, clickedAt) === "LIVE") ||
+      clickedAt - market.dataUpdatedAt >= 30_000) return;
     postStarted.current = true;
     setSubmitting(true);
     setSubmitted(true);
@@ -884,7 +896,7 @@ function StockDesk({ symbol, token }: { symbol: string; token: string }) {
                 <div className="flex justify-between gap-2">
                   <span className={muted}>Required funds</span>
                   <strong>
-                    {formatPaise(validQuantity ? preview.data?.required_funds_paise : undefined)}
+                    {formatPaise(validQuantity && validPrice ? recentPreview?.required_funds_paise : undefined)}
                   </strong>
                 </div>
                 <div className="mt-2 flex justify-between gap-2">
@@ -905,13 +917,21 @@ function StockDesk({ symbol, token }: { symbol: string; token: string }) {
                     : "Live market status cannot be confirmed."}{" "}
                   Paper trading is paused.
                 </p>
-              ) : (
-                quoteLabel(quote, now) !== "LIVE" && (
-                  <p className="mt-3 text-xs text-amber-800 dark:text-amber-300">
-                    A fresh Angel One quote is required.
+              ) : validQuantity && validPrice && !submitted && !preview.isError ? (
+                !recentPreview ? (
+                  <p role="status" className="mt-3 text-xs text-amber-800 dark:text-amber-300">
+                    Checking order funds and market quote…
                   </p>
-                )
-              )}
+                ) : !freshOrderQuote ? (
+                  <p role="status" className="mt-3 text-xs text-amber-800 dark:text-amber-300">
+                    A fresh Angel One quote is required. Waiting for the next valid price.
+                  </p>
+                ) : recentPreview.sufficient_funds === false ? (
+                  <p role="status" className="mt-3 text-xs text-amber-800 dark:text-amber-300">
+                    Insufficient available funds for this order.
+                  </p>
+                ) : null
+              ) : null}
               {preview.isError && (
                 <p
                   role="alert"
