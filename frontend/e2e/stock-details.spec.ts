@@ -264,7 +264,7 @@ test("original mobile stock ticket keeps its inputs locked after an uncertain or
   const ticket = page.getByRole("region", { name: "Paper order ticket" });
   await ticket.getByLabel("Quantity", { exact: true }).fill("3");
   await ticket.getByLabel("Product", { exact: true }).selectOption("INTRADAY");
-  await ticket.getByRole("checkbox", { name: /Confirm BUY/ }).check();
+  await ticket.getByRole("checkbox", { name: /Confirm as (a delivery|an intraday) paper order\./ }).check();
   if (process.env.STOCK_UI_SCREENSHOTS) {
     await ticket.scrollIntoViewIfNeeded();
     await page.screenshot({ path: join(process.env.STOCK_UI_SCREENSHOTS, "stock-order-mobile.png") });
@@ -337,7 +337,7 @@ for (const uncertain of [false, true])
     page,
   }) => {
     const control = await setup(page, { uncertain });
-    await page.getByRole("checkbox", { name: /Confirm BUY/ }).check();
+    await page.getByRole("checkbox", { name: /Confirm as (a delivery|an intraday) paper order\./ }).check();
     const place = page.getByRole("button", {
       name: "Place paper order",
       exact: true,
@@ -378,7 +378,7 @@ for (const uncertain of [false, true])
       page.getByRole("spinbutton", { name: "Quantity", exact: true }),
     ).toHaveValue("1");
     await expect(
-      page.getByRole("checkbox", { name: /Confirm BUY/ }),
+      page.getByRole("checkbox", { name: /Confirm as (a delivery|an intraday) paper order\./ }),
     ).not.toBeChecked();
     expect(control.errors).toEqual([]);
   });
@@ -416,7 +416,7 @@ test("display polling profile: healthy stream then silent stall", async ({ page 
   // remains immediate after a successful order POST.
   await tick();
   const walletBefore = count("/wallet");
-  await page.getByRole("checkbox", { name: /Confirm BUY/ }).check();
+  await page.getByRole("checkbox", { name: /Confirm as (a delivery|an intraday) paper order\./ }).check();
   await page.getByRole("button", { name: "Place paper order", exact: true }).click();
   await expect.poll(() => count("/wallet")).toBeGreaterThan(walletBefore);
   expect(control.posts).toHaveLength(1);
@@ -475,7 +475,7 @@ test("mobile touch ticket and chart stay usable under CPU throttling", async ({ 
     const quantity = page.getByRole("spinbutton", { name: "Quantity", exact: true });
     await quantity.tap();
     await quantity.fill("2");
-    await page.getByRole("checkbox", { name: /Confirm BUY/ }).tap();
+    await page.getByRole("checkbox", { name: /Confirm as (a delivery|an intraday) paper order\./ }).tap();
     await expect(page.getByRole("button", { name: "Place paper order", exact: true })).toBeEnabled();
     expect(control.posts).toHaveLength(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
@@ -541,7 +541,8 @@ for (const side of ["BUY", "SELL"] as const) {
       await ticket.getByRole("button", { name: side, exact: true }).click();
       await ticket.getByLabel("Product", { exact: true }).selectOption(product);
       const quantity = ticket.getByRole("spinbutton", { name: "Quantity", exact: true });
-      const confirm = ticket.getByRole("checkbox");
+      const confirm = ticket.getByRole("checkbox", { name: product === "DELIVERY" ? "Confirm as a delivery paper order." : "Confirm as an intraday paper order.", exact: true });
+      await expect(confirm).toBeVisible();
       const submit = ticket.getByRole("button", { name: "Place paper order", exact: true });
       await confirm.check();
       await quantity.focus();
@@ -588,7 +589,7 @@ test("stale verified company fundamentals display a warning and original metrics
 test("market order can use a fresh server preview when the display quote request fails", async ({ page }) => {
   const control = await setup(page, { unavailable: true });
   const ticket = page.getByRole("region", { name: "Paper order ticket" });
-  await ticket.getByRole("checkbox", { name: /Confirm BUY/ }).check();
+  await ticket.getByRole("checkbox", { name: /Confirm as (a delivery|an intraday) paper order\./ }).check();
   const submit = ticket.getByRole("button", { name: "Place paper order", exact: true });
   await expect(submit).toBeEnabled();
   await submit.click();
@@ -598,8 +599,27 @@ test("market order can use a fresh server preview when the display quote request
 test("a cached stale server preview cannot authorize a market order even with a fresh display quote", async ({ page }) => {
   const control = await setup(page, { stalePreview: true });
   const ticket = page.getByRole("region", { name: "Paper order ticket" });
-  await ticket.getByRole("checkbox", { name: /Confirm BUY/ }).check();
+  await ticket.getByRole("checkbox", { name: /Confirm as (a delivery|an intraday) paper order\./ }).check();
   await expect(ticket.getByText(/A fresh Angel One quote is required/)).toBeVisible();
   await expect(ticket.getByRole("button", { name: "Place paper order", exact: true })).toBeDisabled();
+  expect(control.posts).toHaveLength(0);
+});
+
+test("stock order confirmation stays concise and resets when mobile quick actions change side", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const control = await setup(page);
+  const ticket = page.getByRole("region", { name: "Paper order ticket" });
+  const quantity = ticket.getByRole("spinbutton", { name: "Quantity", exact: true });
+  const confirm = ticket.getByRole("checkbox", { name: "Confirm as a delivery paper order.", exact: true });
+  await quantity.fill("4000");
+  await expect(confirm).toBeVisible();
+  await confirm.check();
+  await page.getByRole("button", { name: "SELL", exact: true }).last().click();
+  await expect(ticket.getByRole("button", { name: "SELL", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(quantity).toHaveValue("4000");
+  await expect(confirm).not.toBeChecked();
+  await expect(ticket.getByRole("button", { name: "Place paper order", exact: true })).toBeDisabled();
+  await ticket.getByLabel("Product", { exact: true }).selectOption("INTRADAY");
+  await expect(ticket.getByRole("checkbox", { name: "Confirm as an intraday paper order.", exact: true })).toBeVisible();
   expect(control.posts).toHaveLength(0);
 });
