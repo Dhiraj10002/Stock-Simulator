@@ -8,6 +8,7 @@ async function setup(
     closed?: boolean;
     unavailable?: boolean;
     staleFundamentals?: boolean;
+    stalePreview?: boolean;
     uncertain?: boolean;
   } = {},
 ) {
@@ -161,7 +162,7 @@ async function setup(
         sufficient_funds: true,
         estimated_price_paise: 147250,
         quote_source: "angelone_live",
-        quote_updated_at: new Date().toISOString(),
+        quote_updated_at: new Date(Date.now() - (options.stalePreview ? 180000 : 0)).toISOString(),
       };
     } else if (path === "/orders" && req.method() === "POST") {
       posts.push(req.postDataJSON());
@@ -582,4 +583,23 @@ test("stale verified company fundamentals display a warning and original metrics
   await expect(fund.getByText("P/E (TTM)", { exact: true })).toBeVisible();
   await expect(fund.getByText("Showing previously retrieved fundamentals. Provider quota reached.", { exact: true })).toBeVisible();
   await expect(fund.getByText("Retrieval time is not a financial reporting date.", { exact: false })).toBeVisible();
+});
+
+test("market order can use a fresh server preview when the display quote request fails", async ({ page }) => {
+  const control = await setup(page, { unavailable: true });
+  const ticket = page.getByRole("region", { name: "Paper order ticket" });
+  await ticket.getByRole("checkbox", { name: /Confirm BUY/ }).check();
+  const submit = ticket.getByRole("button", { name: "Place paper order", exact: true });
+  await expect(submit).toBeEnabled();
+  await submit.click();
+  await expect.poll(() => control.posts.length).toBe(1);
+  expect(control.posts[0]).toMatchObject({ symbol: "RELIANCE-EQ", type: "MARKET" });
+});
+test("a cached stale server preview cannot authorize a market order even with a fresh display quote", async ({ page }) => {
+  const control = await setup(page, { stalePreview: true });
+  const ticket = page.getByRole("region", { name: "Paper order ticket" });
+  await ticket.getByRole("checkbox", { name: /Confirm BUY/ }).check();
+  await expect(ticket.getByText(/A fresh Angel One quote is required/)).toBeVisible();
+  await expect(ticket.getByRole("button", { name: "Place paper order", exact: true })).toBeDisabled();
+  expect(control.posts).toHaveLength(0);
 });
