@@ -164,7 +164,7 @@ def main():
             check(json.loads(body).get("success") is True, "Health response did not come from Go")
             check(headers.get("Cache-Control") == "no-store", "Health response is cacheable")
             status, headers, _ = request("/health", http=True)
-            check(status in (301, 308) and headers.get("Location") == f"https://localhost:{HTTPS_PORT}/health", "HTTP did not redirect to HTTPS")
+            check(status in (301, 308) and headers.get("Location") == "https://localhost/health", "HTTP did not redirect to the HTTPS origin")
             status, headers, body = request("/ready")
             check(status == 503 and json.loads(body).get("ready") is False, "Missing LIVE worker must remain not ready")
             check(headers.get("Cache-Control") == "no-store", "Readiness response is cacheable")
