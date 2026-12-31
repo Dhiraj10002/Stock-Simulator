@@ -321,7 +321,27 @@ export default function FnoStockOverview({
               </div>
             </div>
           ))
-        ) : null}
+        ) : catalog.isError ? (
+          <div
+            role="alert"
+            className={`${panel} flex min-h-[160px] flex-col items-center justify-center gap-2 p-4 text-center text-sm text-amber-800 dark:text-amber-300`}
+          >
+            <p>Popular stocks are unavailable because the eligible stock catalog could not be loaded.</p>
+            <button onClick={() => catalog.refetch()} className="font-semibold underline">
+              Retry stock catalog
+            </button>
+          </div>
+        ) : (
+          <div
+            role="status"
+            className={`${panel} flex min-h-[160px] flex-col items-center justify-center gap-2 p-4 text-center text-sm ${muted}`}
+          >
+            <p>No eligible F&O stocks are currently available.</p>
+            <button onClick={() => catalog.refetch()} className="font-semibold text-cyan-700 underline dark:text-cyan-400">
+              Refresh stock catalog
+            </button>
+          </div>
+        )}
       </section>
 
       {/* 2. F&O STOCKS TABLE (EXACTLY 6 ROWS, NO SEARCH, NO PAGINATION) */}
@@ -397,6 +417,13 @@ export default function FnoStockOverview({
               </div>
             ))}
           </div>
+        ) : !stocks.length ? (
+          <p role="status" className="py-8 text-center text-sm text-slate-500">
+            No eligible F&O stocks are currently available.{" "}
+            <button onClick={() => catalog.refetch()} className="font-semibold text-cyan-700 underline dark:text-cyan-400">
+              Refresh stock catalog
+            </button>
+          </p>
         ) : !visible.length ? (
           <p role="status" className="py-8 text-center text-sm text-slate-500">
             No {direction} with available provider day movement.
