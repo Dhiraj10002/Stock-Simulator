@@ -22,9 +22,12 @@ services:
       API_DOMAIN: ${API_DOMAIN:?API_DOMAIN is required (e.g. api.example.com)}
       ACME_EMAIL: ${ACME_EMAIL:?ACME_EMAIL is required for certificate registration}
     ports:
-      - "80:80"
-      - "443:443"
-      - "443:443/udp"
+      # Production defaults remain standard public ports. CI gateway smoke tests
+      # override the host side with isolated high loopback ports to avoid
+      # collisions with runner services already listening on 80/443.
+      - "${CADDY_HTTP_HOST_PORT:-80}:80"
+      - "${CADDY_HTTPS_HOST_PORT:-443}:443"
+      - "${CADDY_HTTPS_HOST_PORT:-443}:443/udp"
     volumes:
       - ./deploy/oracle/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
