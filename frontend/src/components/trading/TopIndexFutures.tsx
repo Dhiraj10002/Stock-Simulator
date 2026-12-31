@@ -163,9 +163,24 @@ export default function TopIndexFutures({
           )}
         </div>
       ) : !displayed.length ? (
-        <p role="status" className="text-sm text-slate-600 dark:text-slate-400">
-          No current index futures available. Refresh the instrument master.
-        </p>
+        <div
+          role="status"
+          className={`${panel} flex flex-col items-center justify-center gap-2 p-6 text-center text-sm text-slate-600 dark:text-slate-400`}
+        >
+          <p>No current index futures were returned by the active instrument master.</p>
+          <p className="text-xs">
+            The API request succeeded, but no eligible, unexpired FUTIDX contracts were found.
+            Refresh the instrument master on the backend if this continues.
+          </p>
+          {onRetry && (
+            <button
+              onClick={onRetry}
+              className="rounded-lg px-3 py-1.5 text-xs font-semibold text-cyan-700 underline hover:text-cyan-600 dark:text-cyan-400"
+            >
+              Retry futures catalog
+            </button>
+          )}
+        </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
         {displayed.map((inst) => {
