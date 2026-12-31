@@ -61,6 +61,8 @@ async function setup(
     empty?: boolean;
     uncertainOrder?: boolean;
     chartError?: boolean;
+    stockCatalogError?: boolean;
+    stockCatalogEmpty?: boolean;
     equityCount?: number;
     compactView?: boolean;
   } = {},
@@ -76,7 +78,7 @@ async function setup(
     catalogError: !!options.catalogError,
     price: 207640,
     volumes: {} as Record<string, number>,
-    stockCatalogError: false,
+    stockCatalogError: !!options.stockCatalogError,
   };
   let socket: WebSocketRoute | undefined;
   const quote = (symbol: string) => ({
@@ -161,7 +163,7 @@ async function setup(
         await fail();
         return;
       }
-      data = [
+      data = (options.stockCatalogEmpty ? [] : [
         "RELIANCE",
         "HDFCBANK",
         "TCS",
@@ -173,7 +175,7 @@ async function setup(
           { length: options.equityCount || 0 },
           (_, i) => `STOCK${i}`,
         ),
-      ].map((name) => ({
+      ]).map((name) => ({
         symbol: `${name}-EQ`,
         name,
         token: name,
@@ -316,6 +318,28 @@ async function openStockTicket(page: Page, side: "BUY" | "SELL" = "BUY") {
   const result = page.getByRole("button").filter({ has: page.getByText("TCS OCT FUT", { exact: true }) });
   await result.getByRole("button", { name: side === "BUY" ? "B" : "S", exact: true }).click();
 }
+
+test("stock catalog failures and empty results never leave blank F&O discovery panels", async ({ page }) => {
+  const control = await setup(page, { stockCatalogError: true });
+  const featured = page.getByRole("region", { name: "Featured F&O stocks", exact: true });
+  await expect(featured.getByRole("alert")).toContainText("Popular stocks are unavailable");
+  await expect(featured.getByRole("button", { name: "Retry stock catalog", exact: true })).toBeVisible();
+  const movers = page.getByRole("region", { name: "F&O stocks", exact: true });
+  await expect(movers.getByRole("alert")).toContainText("Eligible stock catalog unavailable");
+
+  control.state.stockCatalogError = false;
+  await featured.getByRole("button", { name: "Retry stock catalog", exact: true }).click();
+  await expect(featured.getByRole("article")).toHaveCount(3);
+  await expect(movers.getByRole("row")).toHaveCount(4);
+});
+
+test("an empty eligible equity catalog is explained instead of rendering an empty panel", async ({ page }) => {
+  await setup(page, { stockCatalogEmpty: true });
+  const featured = page.getByRole("region", { name: "Featured F&O stocks", exact: true });
+  await expect(featured.getByRole("status")).toContainText("No eligible F&O stocks are currently available");
+  const movers = page.getByRole("region", { name: "F&O stocks", exact: true });
+  await expect(movers.getByRole("status")).toContainText("No eligible F&O stocks are currently available");
+});
 
 test("compact discovery excludes the removed futures browser, BFO and test contracts", async ({ page }) => {
   const control = await setup(page);
@@ -860,7 +884,13 @@ test("Gemini compact cards never invent contracts when the master is empty", asy
   });
   await expect(top.getByRole("article")).toHaveCount(0);
   await expect(
-    top.getByText("No current index futures available.", { exact: false }),
+    top.getByText("No current index futures were returned by the active instrument master.", { exact: true }),
+  ).toBeVisible();
+  const retry = top.getByRole("button", { name: "Retry futures catalog", exact: true });
+  await expect(retry).toBeVisible();
+  await retry.click();
+  await expect(
+    top.getByText("No current index futures were returned by the active instrument master.", { exact: true }),
   ).toBeVisible();
   await expect(page.getByText("NIFTY-OCT-FUT", { exact: true })).toHaveCount(0);
   expect(control.posts).toEqual([]);
