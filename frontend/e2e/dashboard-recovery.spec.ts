@@ -11,6 +11,7 @@ test("dashboard calendar fits content and index history recovers from provider r
 }) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
+  await page.clock.install({ time: new Date("2026-06-01T12:00:00+05:30") });
   let historyReady = false;
   let calendarRequests = 0;
   const requests: URL[] = [];
