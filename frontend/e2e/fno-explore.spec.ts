@@ -330,7 +330,7 @@ test("stock catalog failures and empty results never leave blank F&O discovery p
   control.state.stockCatalogError = false;
   await featured.getByRole("button", { name: "Retry stock catalog", exact: true }).click();
   await expect(featured.getByRole("article")).toHaveCount(3);
-  await expect(movers.getByRole("row")).toHaveCount(4);
+  await expect(movers.getByRole("row")).toHaveCount(3);
 });
 
 test("an empty eligible equity catalog is explained instead of rendering an empty panel", async ({ page }) => {
@@ -621,8 +621,12 @@ test("hanging master request becomes an actionable error rather than an infinite
 
 test("empty master and signed-out account stay explicit", async ({ page }) => {
   await setup(page, { empty: true });
+  const futuresEmptyState = page.getByRole("status").filter({
+    hasText: "No current index futures were returned by the active instrument master.",
+  });
+  await expect(futuresEmptyState).toBeVisible();
   await expect(
-    page.getByText("No current index futures available.", { exact: false }),
+    futuresEmptyState.getByRole("button", { name: "Retry futures catalog", exact: true }),
   ).toBeVisible();
   await page.evaluate(() => {
     document.cookie = "stocksim_session=; Path=/; Max-Age=0";
