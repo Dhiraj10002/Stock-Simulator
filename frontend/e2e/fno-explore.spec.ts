@@ -884,7 +884,13 @@ test("Gemini compact cards never invent contracts when the master is empty", asy
   });
   await expect(top.getByRole("article")).toHaveCount(0);
   await expect(
-    top.getByText("No current index futures available.", { exact: false }),
+    top.getByText("No current index futures were returned by the active instrument master.", { exact: true }),
+  ).toBeVisible();
+  const retry = top.getByRole("button", { name: "Retry futures catalog", exact: true });
+  await expect(retry).toBeVisible();
+  await retry.click();
+  await expect(
+    top.getByText("No current index futures were returned by the active instrument master.", { exact: true }),
   ).toBeVisible();
   await expect(page.getByText("NIFTY-OCT-FUT", { exact: true })).toHaveCount(0);
   expect(control.posts).toEqual([]);
