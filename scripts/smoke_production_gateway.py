@@ -2,7 +2,7 @@
 """Exercise the real production gateway on a disposable Docker host (CI).
 
 Uses localhost HTTPS with Caddy's local CA, local test PostgreSQL, no broker,
-no workers and no orders. Requires free ports 80/443. Cleans its own project.
+no workers and no orders. Allocates isolated loopback host ports. Cleans its own project.
 """
 
 import base64
@@ -23,6 +23,15 @@ from urllib.request import build_opener, HTTPSHandler, HTTPRedirectHandler, Requ
 
 ROOT = Path(__file__).resolve().parents[1]
 ORIGIN = "https://frontend.smoke.test"
+HTTP_PORT = 0
+HTTPS_PORT = 0
+
+
+def free_loopback_port():
+    """Ask the OS for an available loopback TCP port for this smoke stack."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+        listener.bind(("127.0.0.1", 0))
+        return listener.getsockname()[1]
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -36,7 +45,7 @@ def check(condition, message):
 
 
 def websocket(context, origin, expected=101):
-    sock = context.wrap_socket(socket.create_connection(("127.0.0.1", 443), timeout=5), server_hostname="localhost")
+    sock = context.wrap_socket(socket.create_connection(("127.0.0.1", HTTPS_PORT), timeout=5), server_hostname="localhost")
     stream = sock.makefile("rb")
     key = base64.b64encode(os.urandom(16)).decode()
     request = (f"GET /ws/market HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\n"
@@ -88,6 +97,11 @@ def websocket(context, origin, expected=101):
 
 
 def main():
+    global HTTP_PORT, HTTPS_PORT
+    HTTP_PORT = free_loopback_port()
+    HTTPS_PORT = free_loopback_port()
+    while HTTPS_PORT == HTTP_PORT:
+        HTTPS_PORT = free_loopback_port()
     with tempfile.TemporaryDirectory(prefix="gateway-smoke-") as temp:
         env_file = Path(temp) / ".env"
         jwt_secret = secrets.token_hex(32)
@@ -102,7 +116,8 @@ def main():
             "ALLOW_SEEDED_EXECUTABLE_QUOTES=false", "",
         ]))
         env_file.chmod(0o600)
-        env = {**os.environ, "PRODUCTION_ENV_FILE": str(env_file)}
+        env = {**os.environ, "PRODUCTION_ENV_FILE": str(env_file),
+               "CADDY_HTTP_HOST_PORT": str(HTTP_PORT), "CADDY_HTTPS_HOST_PORT": str(HTTPS_PORT)}
         command = ["docker", "compose", "--project-name", "gateway-smoke-" + secrets.token_hex(4),
                    "--project-directory", str(ROOT), "--env-file", str(env_file),
                    "-f", str(ROOT / "docker-compose.prod.yml"),
@@ -128,7 +143,7 @@ def main():
             opener = build_opener(HTTPSHandler(context=context), NoRedirect())
 
             def request(path, headers=None, body=None, http=False):
-                req = Request(("http" if http else "https") + "://localhost" + path, data=body, headers=headers or {})
+                req = Request(("http" if http else "https") + f"://localhost:{HTTP_PORT if http else HTTPS_PORT}" + path, data=body, headers=headers or {})
                 try:
                     response = opener.open(req, timeout=10)
                 except HTTPError as error:
@@ -149,7 +164,7 @@ def main():
             check(json.loads(body).get("success") is True, "Health response did not come from Go")
             check(headers.get("Cache-Control") == "no-store", "Health response is cacheable")
             status, headers, _ = request("/health", http=True)
-            check(status in (301, 308) and headers.get("Location") == "https://localhost/health", "HTTP did not redirect to HTTPS")
+            check(status in (301, 308) and headers.get("Location") == f"https://localhost:{HTTPS_PORT}/health", "HTTP did not redirect to HTTPS")
             status, headers, body = request("/ready")
             check(status == 503 and json.loads(body).get("ready") is False, "Missing LIVE worker must remain not ready")
             check(headers.get("Cache-Control") == "no-store", "Readiness response is cacheable")
@@ -187,7 +202,7 @@ def main():
             status, _, _ = request("/api/v1/account/events")
             check(status == 401, "Private event stream accepted anonymous access")
             started = time.monotonic()
-            with opener.open(Request("https://localhost/api/v1/account/events", headers={"Authorization": "Bearer " + access, "Accept-Encoding": "gzip"}), timeout=5) as stream:
+            with opener.open(Request(f"https://localhost:{HTTPS_PORT}/api/v1/account/events", headers={"Authorization": "Bearer " + access, "Accept-Encoding": "gzip"}), timeout=5) as stream:
                 check(stream.headers.get("Content-Type", "").startswith("text/event-stream"), "Account event MIME failed")
                 check(not stream.headers.get("Content-Encoding"), "Small account frames must bypass compression")
                 line = stream.readline()
